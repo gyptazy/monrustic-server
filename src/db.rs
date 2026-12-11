@@ -1,0 +1,123 @@
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+use anyhow::{Context, Result};
+use rusqlite::Connection;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT NOT NULL UNIQUE,
+    display_name  TEXT NOT NULL DEFAULT '',
+    email         TEXT NOT NULL DEFAULT '',
+    password_hash TEXT NOT NULL,
+    role          TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('admin','editor','viewer')),
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    created_at    INTEGER NOT NULL,
+    last_login    INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS user_groups (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT '',
+    role        TEXT NOT NULL DEFAULT 'viewer' CHECK (role IN ('admin','editor','viewer'))
+);
+
+CREATE TABLE IF NOT EXISTS user_group_members (
+    group_id INTEGER NOT NULL REFERENCES user_groups(id) ON DELETE CASCADE,
+    user_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token      TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS hosts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    address     TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    monitoring  TEXT NOT NULL DEFAULT 'passive' CHECK (monitoring IN ('active','passive')),
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    agent_token TEXT,
+    created_at  INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS host_groups (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS host_group_members (
+    group_id INTEGER NOT NULL REFERENCES host_groups(id) ON DELETE CASCADE,
+    host_id  INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    PRIMARY KEY (group_id, host_id)
+);
+
+CREATE TABLE IF NOT EXISTS services (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_id     INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    name        TEXT NOT NULL,
+    check_type  TEXT NOT NULL,
+    params      TEXT NOT NULL DEFAULT '{}',
+    interval_s  INTEGER NOT NULL DEFAULT 60,
+    timeout_s   INTEGER NOT NULL DEFAULT 10,
+    enabled     INTEGER NOT NULL DEFAULT 1,
+    status      TEXT NOT NULL DEFAULT 'PENDING',
+    message     TEXT NOT NULL DEFAULT '',
+    metrics     TEXT NOT NULL DEFAULT '[]',
+    last_check  INTEGER,
+    last_change INTEGER,
+    next_check  INTEGER,
+    UNIQUE (host_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS check_results (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    service_id  INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    ts          INTEGER NOT NULL,
+    status      TEXT NOT NULL,
+    message     TEXT NOT NULL,
+    duration_ms REAL NOT NULL,
+    metrics     TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_check_results_service_ts ON check_results(service_id, ts);
+CREATE INDEX IF NOT EXISTS idx_services_host ON services(host_id);
+"#;
+
+#[derive(Clone)]
+pub struct Db(Arc<Mutex<Connection>>);
+
+impl Db {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("creating database directory {}", parent.display()))?;
+        }
+        let conn = Connection::open(path)
+            .with_context(|| format!("opening database {}", path.display()))?;
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
+        )?;
+        conn.execute_batch(SCHEMA)?;
+        Ok(Self(Arc::new(Mutex::new(conn))))
+    }
+
+    pub fn conn(&self) -> MutexGuard<'_, Connection> {
+        // A poisoned lock only means another thread panicked while holding it;
+        // SQLite itself keeps the connection consistent, so keep going.
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+pub fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}

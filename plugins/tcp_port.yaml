@@ -1,0 +1,19 @@
+# Example script based passive check.
+# Copy this file (and its script) into the plugin directory and press
+# "Reload plugins" in the web interface to make it available.
+id: tcp_port
+name: TCP Port
+description: Checks whether a TCP port accepts connections (example script plugin).
+command: check_tcp.sh            # relative paths are resolved against the plugin directory
+args: ["{ip}", "{port}", "{timeout}"]
+params:
+  - name: port
+    label: Port
+    type: number
+    default: 22
+    required: true
+  - name: ip_version
+    label: IP version
+    type: select
+    options: [auto, ipv4, ipv6]
+    default: auto

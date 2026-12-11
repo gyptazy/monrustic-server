@@ -1,0 +1,23 @@
+[Unit]
+Description=Monrustic monitoring server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=monrustic
+Group=monrustic
+ExecStart=/opt/monrustic/bin/monrustic-server --config /opt/monrustic/etc/monrustic.yaml
+Restart=on-failure
+RestartSec=5
+# Raw sockets for ICMP checks, binding ports below 1024 if configured.
+AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/monrustic/data
+
+[Install]
+WantedBy=multi-user.target

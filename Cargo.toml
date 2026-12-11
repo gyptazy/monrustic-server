@@ -1,0 +1,40 @@
+[package]
+name = "monrustic-server"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+authors = ["Florian Paul Azim Hoberg (@gyptazy) <gyptazy@gyptazy.com>"]
+homepage = "https://monrustic.com"
+description = "Monrustic monitoring server with web interface"
+
+[[bin]]
+name = "monrustic-server"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+argon2 = "0.5"
+async-trait = "0.1"
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+hickory-resolver = { version = "0.24", default-features = false, features = ["tokio-runtime"] }
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+socket2 = "0.5"
+surge-ping = "0.8"
+tokio = { version = "1", features = ["full"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+webpki-roots = "0.26"
+x509-parser = "0.16"
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,1 +1,114 @@
-# monrustic-server
+# Monrustic Server
+
+Monrustic is a monitoring system written in Rust. This repository contains the
+server: the check scheduler, the REST API and the embedded web interface.
+
+## Features
+
+* Web interface on TCP/8080 (configurable), listening on IPv4 and IPv6
+* Internal user database with users, user groups and roles
+  (`viewer`, `editor`, `admin`). Default login: **admin / password**. Change it after the first login.
+* Hosts, host groups and services, all managed from the web interface
+* Two monitoring modes per host:
+  * **Passive**: the server polls the host with check plugins
+  * **Active**: an agent on the host reports results (the agent is not implemented yet;
+    every host already gets an agent token)
+* Built-in passive checks, all supporting IPv4 and IPv6:
+
+  | Check             | Description                                                      |
+  |-------------------|------------------------------------------------------------------|
+  | `icmpv4`/`icmpv6` | Echo requests, RTT and packet loss thresholds                    |
+  | `dns`             | Queries the host as DNS server (UDP/TCP, any record type, expected answer) |
+  | `ntp`             | SNTP query: stratum, clock offset, delay                         |
+  | `web`             | HTTP/HTTPS: status code, content match, response time, virtual hosts |
+  | `ssl_certificate` | Remaining certificate lifetime, optional chain/hostname validation |
+
+* Script plugins: custom passive checks without recompiling (see below)
+* Check history with charts, status timeline and dashboard
+
+## Building
+
+```sh
+cargo build --release
+```
+
+The web interface (`web/`) is embedded into the binary at compile time.
+
+## Installation
+
+```sh
+useradd --system --home-dir /opt/monrustic --no-create-home --shell /usr/sbin/nologin monrustic
+mkdir -p /opt/monrustic/{bin,etc,data,plugins}
+install -m 0755 target/release/monrustic-server /opt/monrustic/bin/
+install -m 0640 -g monrustic config/monrustic.yaml /opt/monrustic/etc/
+install -m 0644 plugins/tcp_port.yaml /opt/monrustic/plugins/
+install -m 0755 plugins/check_tcp.sh /opt/monrustic/plugins/
+chown -R monrustic:monrustic /opt/monrustic/data
+install -m 0644 deploy/monrustic-server.service /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now monrustic-server
+```
+
+The service runs as an unprivileged user with `CAP_NET_RAW` for the ICMP checks.
+
+## Configuration
+
+See [`config/monrustic.yaml`](config/monrustic.yaml). The config file defaults to
+`/opt/monrustic/etc/monrustic.yaml`. Use `--config <path>` to load another one.
+
+```yaml
+server:
+  listen: ["0.0.0.0:8080", "[::]:8080"]
+  session_lifetime_hours: 12
+  secure_cookies: false
+database:
+  path: /opt/monrustic/data/monrustic.db
+scheduler:
+  max_concurrent_checks: 64
+  history_retention_days: 14
+plugins:
+  directory: /opt/monrustic/plugins
+logging:
+  level: info
+```
+
+## Script plugins
+
+Put a YAML definition into the plugin directory and click **Reload plugins** on
+the *Check Plugins* page:
+
+```yaml
+id: tcp_port
+name: TCP Port
+description: Checks whether a TCP port accepts connections.
+command: check_tcp.sh            # relative to the plugin directory
+args: ["{ip}", "{port}", "{timeout}"]
+params:
+  - { name: port, label: Port, type: number, default: 22, required: true }
+  - { name: ip_version, label: IP version, type: select, options: [auto, ipv4, ipv6], default: auto }
+```
+
+* Parameter types: `string`, `number`, `bool`, `select`. The web interface renders the form from them.
+* Placeholders: `{address}`, `{host}`, `{ip}` (resolved address, honours `ip_version`),
+  `{timeout}` and every parameter name.
+* Arguments are passed to the program directly, not through a shell.
+* Exit codes: 0 OK, 1 WARNING, 2 CRITICAL, everything else UNKNOWN. The first line
+  of stdout is the message; Nagios style perfdata after `|` becomes metrics.
+
+## REST API
+
+All endpoints live under `/api` and use the session cookie set by `POST /api/login`.
+
+| Endpoint | Methods |
+|---|---|
+| `/api/login`, `/api/logout`, `/api/me`, `/api/me/password` | session handling |
+| `/api/summary` | dashboard data |
+| `/api/hosts`, `/api/hosts/{id}`, `/api/hosts/{id}/agent-token` | hosts |
+| `/api/hostgroups`, `/api/hostgroups/{id}` | host groups |
+| `/api/services`, `/api/services/{id}`, `/api/services/{id}/check`, `/api/services/{id}/history` | services |
+| `/api/check-types`, `/api/check-types/reload` | check plugins |
+| `/api/users`, `/api/users/{id}`, `/api/usergroups`, `/api/usergroups/{id}` | user management (admin) |
+| `/api/health` | unauthenticated health check |
+
+## License
+
+AGPL-3.0, see [LICENSE](LICENSE).

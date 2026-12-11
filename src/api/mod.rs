@@ -1,0 +1,129 @@
+mod hosts;
+mod services;
+mod session;
+mod users;
+
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+    routing::{get, post},
+    Json, Router,
+};
+use serde_json::json;
+
+use crate::AppState;
+
+#[derive(Debug)]
+pub enum ApiError {
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    BadRequest(String),
+    Conflict(String),
+    Internal(anyhow::Error),
+}
+
+pub type ApiResult<T> = Result<T, ApiError>;
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (code, msg) = match self {
+            ApiError::Unauthorized => (StatusCode::UNAUTHORIZED, "authentication required".to_string()),
+            ApiError::Forbidden => (StatusCode::FORBIDDEN, "insufficient permissions".to_string()),
+            ApiError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()),
+            ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
+            ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
+            ApiError::Internal(e) => {
+                tracing::error!("internal error: {e:#}");
+                (StatusCode::INTERNAL_SERVER_ERROR, "internal server error".to_string())
+            }
+        };
+        (code, Json(json!({ "error": msg }))).into_response()
+    }
+}
+
+impl From<anyhow::Error> for ApiError {
+    fn from(e: anyhow::Error) -> Self {
+        ApiError::Internal(e)
+    }
+}
+
+impl From<rusqlite::Error> for ApiError {
+    fn from(e: rusqlite::Error) -> Self {
+        if let rusqlite::Error::SqliteFailure(f, _) = &e {
+            if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+                || f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+            {
+                return ApiError::Conflict("an entry with this name already exists".into());
+            }
+            if f.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY {
+                return ApiError::BadRequest("referenced object does not exist".into());
+            }
+        }
+        if matches!(e, rusqlite::Error::QueryReturnedNoRows) {
+            return ApiError::NotFound;
+        }
+        ApiError::Internal(e.into())
+    }
+}
+
+impl From<serde_json::Error> for ApiError {
+    fn from(e: serde_json::Error) -> Self {
+        ApiError::Internal(e.into())
+    }
+}
+
+/// Trims a required name-like field and enforces a sane length.
+pub fn require_name(field: &str, value: &str, max: usize) -> ApiResult<String> {
+    let v = value.trim();
+    if v.is_empty() {
+        return Err(ApiError::BadRequest(format!("{field} must not be empty")));
+    }
+    if v.chars().count() > max {
+        return Err(ApiError::BadRequest(format!("{field} must be at most {max} characters")));
+    }
+    Ok(v.to_string())
+}
+
+/// Severity ordering used to aggregate states (higher is worse).
+pub fn severity(status: &str) -> u8 {
+    match status {
+        "CRITICAL" => 4,
+        "UNKNOWN" => 3,
+        "WARNING" => 2,
+        "PENDING" => 1,
+        _ => 0,
+    }
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(json!({ "status": "ok", "name": "Monrustic", "version": env!("CARGO_PKG_VERSION") }))
+}
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/health", get(health))
+        .route("/api/login", post(session::login))
+        .route("/api/logout", post(session::logout))
+        .route("/api/me", get(session::me))
+        .route("/api/me/password", post(session::change_password))
+        .route("/api/summary", get(session::summary))
+        .route("/api/check-types", get(services::check_types))
+        .route("/api/check-types/reload", post(services::reload_plugins))
+        .route("/api/hosts", get(hosts::list_hosts).post(hosts::create_host))
+        .route("/api/hosts/{id}", get(hosts::get_host).put(hosts::update_host).delete(hosts::delete_host))
+        .route("/api/hosts/{id}/agent-token", post(hosts::regenerate_agent_token))
+        .route("/api/hostgroups", get(hosts::list_groups).post(hosts::create_group))
+        .route("/api/hostgroups/{id}", get(hosts::get_group).put(hosts::update_group).delete(hosts::delete_group))
+        .route("/api/services", get(services::list_services).post(services::create_service))
+        .route(
+            "/api/services/{id}",
+            get(services::get_service).put(services::update_service).delete(services::delete_service),
+        )
+        .route("/api/services/{id}/check", post(services::check_now))
+        .route("/api/services/{id}/history", get(services::history))
+        .route("/api/users", get(users::list_users).post(users::create_user))
+        .route("/api/users/{id}", axum::routing::put(users::update_user).delete(users::delete_user))
+        .route("/api/usergroups", get(users::list_groups).post(users::create_group))
+        .route("/api/usergroups/{id}", axum::routing::put(users::update_group).delete(users::delete_group))
+}

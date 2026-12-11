@@ -1,0 +1,30 @@
+# Monrustic server configuration
+
+server:
+  # Addresses the web interface listens on. Both IPv4 and IPv6 are supported;
+  # IPv6 sockets are bound v6-only so both families can share the same port.
+  listen:
+    - "0.0.0.0:8080"
+    - "[::]:8080"
+  # Lifetime of a login session in hours.
+  session_lifetime_hours: 12
+  # Set to true when the interface is served via HTTPS (e.g. behind a reverse proxy).
+  secure_cookies: false
+
+database:
+  # SQLite database holding users, hosts, services and check history.
+  path: /opt/monrustic/data/monrustic.db
+
+scheduler:
+  # Maximum number of checks executed in parallel.
+  max_concurrent_checks: 64
+  # Days of check history to keep.
+  history_retention_days: 14
+
+plugins:
+  # Directory with custom script based check definitions (*.yaml).
+  directory: /opt/monrustic/plugins
+
+logging:
+  # error, warn, info, debug or trace (RUST_LOG overrides this).
+  level: info

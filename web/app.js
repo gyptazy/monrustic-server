@@ -1,0 +1,1193 @@
+'use strict';
+
+/* ======================================================================
+ * Monrustic web interface
+ * Plain JavaScript single page application, hash based routing.
+ * ==================================================================== */
+
+const STATES = ['OK', 'WARNING', 'CRITICAL', 'UNKNOWN', 'PENDING'];
+const SEVERITY = { CRITICAL: 4, UNKNOWN: 3, WARNING: 2, PENDING: 1, OK: 0 };
+const REFRESH_MS = 15000;
+
+const state = {
+  me: null,
+  plugins: [],
+  current: null,      // { fn, params, query }
+  filters: { hosts: '', services: '', servicesStatus: '' },
+  historyHours: 24,
+  metric: null,
+  refreshTimer: null,
+};
+
+/* ---------- helpers ---------- */
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const canEdit = () => state.me && (state.me.role === 'editor' || state.me.role === 'admin');
+const isAdmin = () => state.me && state.me.role === 'admin';
+
+function dur(s) {
+  s = Math.max(0, Math.round(s));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m${s % 60 ? ' ' + (s % 60) + 's' : ''}`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+  return `${Math.floor(s / 86400)}d ${Math.floor((s % 86400) / 3600)}h`;
+}
+function ago(ts) {
+  if (!ts) return '—';
+  const d = Math.floor(Date.now() / 1000 - ts);
+  return d < 0 ? `in ${dur(-d)}` : `${dur(d)} ago`;
+}
+const fmtTime = (ts) => (ts ? new Date(ts * 1000).toLocaleString() : '—');
+const fmtNum = (v) => (Math.abs(v) >= 100 ? v.toFixed(0) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2));
+const worst = (list) => list.reduce((a, b) => (SEVERITY[b] > SEVERITY[a] ? b : a), 'OK');
+
+async function api(method, path, body) {
+  const opts = { method, headers: {}, credentials: 'same-origin' };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path, opts);
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* empty body */ }
+  if (res.status === 401 && path !== '/api/login') {
+    state.me = null;
+    renderLogin();
+    throw new Error('Your session has expired');
+  }
+  if (!res.ok) throw new Error((data && data.error) || `${res.status} ${res.statusText}`);
+  return data;
+}
+
+function toast(msg, kind = '') {
+  const t = document.createElement('div');
+  t.className = `toast ${kind}`;
+  t.textContent = msg;
+  $('#toasts').appendChild(t);
+  setTimeout(() => t.remove(), kind === 'error' ? 6000 : 3500);
+}
+
+/* ---------- icons ---------- */
+
+const I = (d, extra = '') => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
+const ICON = {
+  dashboard: I('<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>'),
+  server: I('<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>'),
+  layers: I('<path d="m12 2 10 5-10 5L2 7z"/><path d="m2 17 10 5 10-5M2 12l10 5 10-5"/>'),
+  activity: I('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'),
+  puzzle: I('<path d="M19.4 13.6a2 2 0 1 0 0-3.2V7a1 1 0 0 0-1-1h-3.4a2 2 0 1 0-3.2 0H8.4a1 1 0 0 0-1 1v3.4a2 2 0 1 0 0 3.2V17a1 1 0 0 0 1 1h3.4a2 2 0 1 0 3.2 0h3.4a1 1 0 0 0 1-1z"/>'),
+  user: I('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  users: I('<circle cx="9" cy="8" r="4"/><path d="M1 21a8 8 0 0 1 16 0"/><path d="M17 4a4 4 0 0 1 0 8M23 21a8 8 0 0 0-5-7.4"/>'),
+  plus: I('<path d="M12 5v14M5 12h14"/>'),
+  edit: I('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
+  trash: I('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
+  play: I('<path d="m6 4 14 8-14 8z"/>'),
+  refresh: I('<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'),
+  logout: I('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>'),
+  key: I('<circle cx="7.5" cy="15.5" r="4.5"/><path d="m10.7 12.3 9.3-9.3M16 7l3 3M14 9l2 2"/>'),
+  alert: I('<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>'),
+  menu: I('<path d="M3 6h18M3 12h18M3 18h18"/>'),
+  x: I('<path d="M18 6 6 18M6 6l12 12"/>'),
+  check: I('<path d="M20 6 9 17l-5-5"/>'),
+  inbox: I('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>'),
+  copy: I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+};
+
+/* ---------- small render helpers ---------- */
+
+const badge = (st) => `<span class="badge st-${esc(st)}">${esc(st)}</span>`;
+const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`;
+const modeTag = (m) => `<span class="tag mode-${esc(m)}">${m === 'active' ? 'Active' : 'Passive'}</span>`;
+const emptyState = (text) => `<div class="empty">${ICON.inbox}${esc(text)}</div>`;
+
+function statebar(counts) {
+  const total = STATES.reduce((a, s) => a + (counts[s] || 0), 0);
+  if (!total) return '<div class="statebar"></div>';
+  let x = 0;
+  const rects = ['CRITICAL', 'UNKNOWN', 'WARNING', 'PENDING', 'OK'].map((s) => {
+    const w = ((counts[s] || 0) / total) * 100;
+    const r = w ? `<rect class="fill-${s}" x="${x}" y="0" width="${w}" height="6"/>` : '';
+    x += w;
+    return r;
+  }).join('');
+  return `<div class="statebar"><svg viewBox="0 0 100 6" preserveAspectRatio="none">${rects}</svg></div>`;
+}
+
+function countsChips(counts) {
+  return `<span class="counts">${['CRITICAL', 'UNKNOWN', 'WARNING', 'OK', 'PENDING']
+    .filter((s) => counts[s])
+    .map((s) => `<span class="c st-${s}" title="${s}">${counts[s]}</span>`).join('')}</span>`;
+}
+
+function pageHead(title, sub, actions = '') {
+  return `<div class="page-head"><div><h1>${title}</h1>${sub ? `<div class="sub">${sub}</div>` : ''}</div><div class="actions">${actions}</div></div>`;
+}
+
+const btn = (act, label, icon, cls = '', data = '') =>
+  `<button class="btn ${cls}" data-act="${act}" ${data}>${icon ? ICON[icon] : ''}${label ? `<span>${label}</span>` : ''}</button>`;
+const iconBtn = (act, icon, title, data = '', cls = '') =>
+  `<button class="btn btn-ghost btn-icon ${cls}" data-act="${act}" title="${esc(title)}" ${data}>${ICON[icon]}</button>`;
+
+/* ======================================================================
+ * Login & shell
+ * ==================================================================== */
+
+function renderLogin() {
+  clearInterval(state.refreshTimer);
+  closeModal();
+  $('#app').innerHTML = `
+    <div class="login-wrap">
+      <form class="login-card" id="login-form" autocomplete="on">
+        <div class="brand"><img src="/assets/logo.svg" alt=""><div class="brand-name">Mon<span>rustic</span></div></div>
+        <div class="tagline">Infrastructure monitoring</div>
+        <div id="login-error"></div>
+        <div class="field"><label for="lu">Username</label><input class="input" id="lu" name="username" autocomplete="username" required autofocus></div>
+        <div class="field"><label for="lp">Password</label><input class="input" id="lp" name="password" type="password" autocomplete="current-password" required></div>
+        <button class="btn btn-primary" type="submit">Sign in</button>
+      </form>
+    </div>`;
+  $('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const b = $('button', f);
+    b.disabled = true;
+    try {
+      await api('POST', '/api/login', { username: f.username.value, password: f.password.value });
+      await boot();
+    } catch (err) {
+      $('#login-error').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+      b.disabled = false;
+      f.password.select();
+    }
+  });
+}
+
+const NAV = [
+  { section: 'Monitoring' },
+  { href: '#/dashboard', label: 'Dashboard', icon: 'dashboard', match: /^\/(dashboard)?$/ },
+  { href: '#/hosts', label: 'Hosts', icon: 'server', match: /^\/hosts/ },
+  { href: '#/hostgroups', label: 'Host Groups', icon: 'layers', match: /^\/hostgroups/ },
+  { href: '#/services', label: 'Services', icon: 'activity', match: /^\/services/, problems: true },
+  { section: 'Configuration' },
+  { href: '#/plugins', label: 'Check Plugins', icon: 'puzzle', match: /^\/plugins/ },
+  { href: '#/users', label: 'Users', icon: 'user', match: /^\/users/, admin: true },
+  { href: '#/usergroups', label: 'User Groups', icon: 'users', match: /^\/usergroups/, admin: true },
+];
+
+function renderShell() {
+  const me = state.me;
+  $('#app').innerHTML = `
+    <div class="layout">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#/dashboard"><img src="/assets/logo.svg" alt=""><div class="brand-name">Mon<span>rustic</span></div></a>
+        <nav class="nav">
+          ${NAV.filter((n) => !n.admin || isAdmin()).map((n) => n.section
+            ? `<div class="nav-section">${n.section}</div>`
+            : `<a href="${n.href}" data-nav="${n.href}">${ICON[n.icon]}<span>${n.label}</span>${n.problems ? '<span class="count hidden" id="nav-problems"></span>' : ''}</a>`).join('')}
+        </nav>
+        <div class="sidebar-foot">Monrustic v${esc(me.version)}</div>
+      </aside>
+      <div class="main">
+        <header class="topbar">
+          <button class="btn btn-ghost btn-icon menu-btn" data-act="toggle-menu">${ICON.menu}</button>
+          <div class="crumbs" id="crumbs"></div>
+          <div class="grow"></div>
+          <div class="refresh-ind hide-sm" title="Views refresh automatically"><span class="pulse"></span>Live</div>
+          <div class="user-chip" data-act="user-menu">
+            <span class="avatar">${esc((me.display_name || me.username).slice(0, 1))}</span>
+            <span class="hide-sm">${esc(me.display_name || me.username)}</span>
+          </div>
+        </header>
+        <div class="content">
+          <div id="banner"></div>
+          <div id="view"></div>
+        </div>
+      </div>
+    </div>`;
+  renderBanner();
+}
+
+function renderBanner() {
+  const el = $('#banner');
+  if (!el) return;
+  el.innerHTML = state.me && state.me.default_password
+    ? `<div class="banner">${ICON.alert}<div class="grow">You are still using the default password. Please change it now.</div><a class="btn btn-sm btn-primary" href="#/account">Change password</a></div>`
+    : '';
+}
+
+function setCrumbs(parts) {
+  const el = $('#crumbs');
+  if (!el) return;
+  el.innerHTML = parts.map((p, i) => (i === parts.length - 1 ? `<b>${esc(p[0])}</b>` : `<a href="${p[1]}">${esc(p[0])}</a>`)).join(' / ');
+  document.title = `${parts[parts.length - 1][0]} · Monrustic`;
+}
+
+async function boot() {
+  try {
+    state.me = await api('GET', '/api/me');
+  } catch (_) {
+    renderLogin();
+    return;
+  }
+  state.plugins = await api('GET', '/api/check-types');
+  renderShell();
+  await route();
+  clearInterval(state.refreshTimer);
+  state.refreshTimer = setInterval(autoRefresh, REFRESH_MS);
+}
+
+/* ======================================================================
+ * Routing
+ * ==================================================================== */
+
+const ROUTES = [
+  [/^\/?$/, viewDashboard],
+  [/^\/dashboard$/, viewDashboard],
+  [/^\/hosts$/, viewHosts],
+  [/^\/hosts\/(\d+)$/, viewHost],
+  [/^\/hostgroups$/, viewHostGroups],
+  [/^\/hostgroups\/(\d+)$/, viewHostGroup],
+  [/^\/services$/, viewServices],
+  [/^\/services\/(\d+)$/, viewService],
+  [/^\/plugins$/, viewPlugins],
+  [/^\/users$/, viewUsers],
+  [/^\/usergroups$/, viewUserGroups],
+  [/^\/account$/, viewAccount],
+];
+
+function parseHash() {
+  const raw = location.hash.replace(/^#/, '') || '/';
+  const [path, qs] = raw.split('?');
+  return { path, query: new URLSearchParams(qs || '') };
+}
+
+async function route() {
+  if (!state.me) return;
+  const { path, query } = parseHash();
+  $$('[data-nav]').forEach((a) => {
+    const n = NAV.find((x) => x.href === a.dataset.nav);
+    a.classList.toggle('active', !!(n && n.match.test(path)));
+  });
+  $('#sidebar')?.classList.remove('open');
+  closeModal();
+  for (const [re, fn] of ROUTES) {
+    const m = path.match(re);
+    if (m) {
+      state.current = { fn, params: m.slice(1), query };
+      await render(false);
+      return;
+    }
+  }
+  $('#view').innerHTML = emptyState('Page not found');
+}
+
+async function render(refresh) {
+  const cur = state.current;
+  if (!cur) return;
+  try {
+    await cur.fn(cur.params, cur.query, refresh);
+  } catch (err) {
+    if (!refresh && state.me) $('#view').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+  }
+  updateProblemCount();
+}
+
+function autoRefresh() {
+  if (!state.me || document.hidden || $('#modal-root').children.length) return;
+  const ae = document.activeElement;
+  if (ae && ae.closest && ae.closest('#view') && /INPUT|SELECT|TEXTAREA/.test(ae.tagName)) return;
+  render(true);
+}
+
+async function updateProblemCount() {
+  try {
+    const crit = await api('GET', '/api/services?status=CRITICAL');
+    const el = $('#nav-problems');
+    if (el) {
+      el.textContent = crit.length;
+      el.classList.toggle('hidden', crit.length === 0);
+    }
+  } catch (_) { /* ignore */ }
+}
+
+window.addEventListener('hashchange', route);
+
+/* ======================================================================
+ * Modal & forms
+ * ==================================================================== */
+
+function closeModal() {
+  const root = $('#modal-root');
+  if (root) root.innerHTML = '';
+}
+
+/**
+ * Opens a modal form. `onSubmit(form)` may throw to show an error; resolves to close.
+ */
+function openModal({ title, body, submitLabel = 'Save', wide = false, danger = false, onSubmit, onMount }) {
+  const root = $('#modal-root');
+  root.innerHTML = `
+    <div class="modal-backdrop">
+      <form class="modal ${wide ? 'wide' : ''}" novalidate>
+        <div class="modal-head"><h2>${esc(title)}</h2>${iconBtn('modal-close', 'x', 'Close')}</div>
+        <div class="modal-body"><div class="modal-error"></div>${body}</div>
+        <div class="modal-foot">
+          <button type="button" class="btn" data-act="modal-close">Cancel</button>
+          <button type="submit" class="btn ${danger ? 'btn-danger solid' : 'btn-primary'}">${esc(submitLabel)}</button>
+        </div>
+      </form>
+    </div>`;
+  const form = $('form', root);
+  const backdrop = $('.modal-backdrop', root);
+  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) closeModal(); });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submit = $('button[type=submit]', form);
+    submit.disabled = true;
+    try {
+      await onSubmit(form);
+      closeModal();
+    } catch (err) {
+      $('.modal-error', form).innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
+      submit.disabled = false;
+    }
+  });
+  if (onMount) onMount(form);
+  const first = $('input:not([type=hidden]):not([type=checkbox]):not([type=radio]), select', form);
+  if (first) first.focus();
+}
+
+function confirmDialog(title, text, onYes, label = 'Delete') {
+  openModal({ title, body: `<p>${text}</p>`, submitLabel: label, danger: true, onSubmit: onYes });
+}
+
+const field = (label, input, help = '', req = false) =>
+  `<div class="field"><label>${esc(label)}${req ? ' <span class="req">*</span>' : ''}</label>${input}${help ? `<div class="help">${esc(help)}</div>` : ''}</div>`;
+const textInput = (name, value = '', attrs = '') => `<input class="input" name="${name}" value="${esc(value)}" ${attrs}>`;
+const checkbox = (name, label, checked, value = '') =>
+  `<label class="check"><input type="checkbox" name="${name}" ${value !== '' ? `value="${esc(value)}"` : ''} ${checked ? 'checked' : ''}> ${label}</label>`;
+const selectInput = (name, options, selected) =>
+  `<select class="input" name="${name}">${options.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(selected) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+const checkedIds = (form, name) => $$(`input[name="${name}"]:checked`, form).map((c) => Number(c.value));
+
+/* ======================================================================
+ * Global click delegation
+ * ==================================================================== */
+
+const ACTIONS = {
+  'modal-close': () => closeModal(),
+  'toggle-menu': () => $('#sidebar').classList.toggle('open'),
+  'user-menu': (el, e) => {
+    if (e.target.closest('.dropdown')) return;
+    const existing = $('.dropdown', el);
+    if (existing) { existing.remove(); return; }
+    const d = document.createElement('div');
+    d.className = 'dropdown';
+    d.innerHTML = `
+      <div class="meta">Signed in as <b>${esc(state.me.username)}</b><br>Role: ${esc(state.me.role)}</div>
+      <a href="#/account">Account &amp; password</a>
+      <button data-act="logout">Sign out</button>`;
+    el.appendChild(d);
+  },
+  logout: async () => {
+    try { await api('POST', '/api/logout'); } catch (_) { /* ignore */ }
+    state.me = null;
+    location.hash = '#/dashboard';
+    renderLogin();
+  },
+  'host-add': () => hostForm(null),
+  'host-edit': async (el) => hostForm(await api('GET', `/api/hosts/${el.dataset.id}`)),
+  'host-delete': (el) => confirmDialog('Delete host', `Delete host <b>${esc(el.dataset.name)}</b> and all of its services?`, async () => {
+    await api('DELETE', `/api/hosts/${el.dataset.id}`);
+    toast('Host deleted', 'ok');
+    if (parseHash().path.startsWith('/hosts/')) location.hash = '#/hosts'; else render(true);
+  }),
+  'host-token': (el) => confirmDialog('Regenerate agent token', 'The current token stops working immediately. Continue?', async () => {
+    await api('POST', `/api/hosts/${el.dataset.id}/agent-token`);
+    toast('New agent token generated', 'ok');
+    render(true);
+  }, 'Regenerate'),
+  'copy': async (el) => {
+    try { await navigator.clipboard.writeText(el.dataset.value); toast('Copied to clipboard', 'ok'); } catch (_) { toast('Copy failed', 'error'); }
+  },
+  'group-add': () => hostGroupForm(null),
+  'group-edit': async (el) => hostGroupForm(await api('GET', `/api/hostgroups/${el.dataset.id}`)),
+  'group-delete': (el) => confirmDialog('Delete host group', `Delete group <b>${esc(el.dataset.name)}</b>? Hosts are not deleted.`, async () => {
+    await api('DELETE', `/api/hostgroups/${el.dataset.id}`);
+    toast('Host group deleted', 'ok');
+    if (parseHash().path.startsWith('/hostgroups/')) location.hash = '#/hostgroups'; else render(true);
+  }),
+  'service-add': (el) => serviceForm(null, el.dataset.host ? Number(el.dataset.host) : null),
+  'service-edit': async (el) => serviceForm(await api('GET', `/api/services/${el.dataset.id}`)),
+  'service-delete': (el) => confirmDialog('Delete service', `Delete service <b>${esc(el.dataset.name)}</b>?`, async () => {
+    await api('DELETE', `/api/services/${el.dataset.id}`);
+    toast('Service deleted', 'ok');
+    if (parseHash().path.startsWith('/services/')) history.back(); else render(true);
+  }),
+  'service-run': async (el) => {
+    el.disabled = true;
+    const svg = $('svg', el);
+    if (svg) svg.classList.add('spin');
+    try {
+      const r = await api('POST', `/api/services/${el.dataset.id}/check`);
+      toast(`${r.status}: ${r.message}`, r.status === 'OK' ? 'ok' : r.status === 'CRITICAL' ? 'error' : '');
+      await render(true);
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      el.disabled = false;
+      if (svg) svg.classList.remove('spin');
+    }
+  },
+  'status-filter': (el) => {
+    state.filters.servicesStatus = el.dataset.status;
+    render(true);
+  },
+  'history-hours': (el) => { state.historyHours = Number(el.dataset.hours); render(true); },
+  'metric-select': (el) => { state.metric = el.dataset.metric; render(true); },
+  'plugins-reload': async () => {
+    state.plugins = await api('POST', '/api/check-types/reload');
+    toast(`Loaded ${state.plugins.length} check plugins`, 'ok');
+    render(true);
+  },
+  'user-add': () => userForm(null),
+  'user-edit': async (el) => {
+    const users = await api('GET', '/api/users');
+    userForm(users.find((u) => u.id === Number(el.dataset.id)));
+  },
+  'user-delete': (el) => confirmDialog('Delete user', `Delete user <b>${esc(el.dataset.name)}</b>?`, async () => {
+    await api('DELETE', `/api/users/${el.dataset.id}`);
+    toast('User deleted', 'ok');
+    render(true);
+  }),
+  'ugroup-add': () => userGroupForm(null),
+  'ugroup-edit': async (el) => {
+    const groups = await api('GET', '/api/usergroups');
+    userGroupForm(groups.find((g) => g.id === Number(el.dataset.id)));
+  },
+  'ugroup-delete': (el) => confirmDialog('Delete user group', `Delete user group <b>${esc(el.dataset.name)}</b>? Users are not deleted.`, async () => {
+    await api('DELETE', `/api/usergroups/${el.dataset.id}`);
+    toast('User group deleted', 'ok');
+    render(true);
+  }),
+  'nav': (el) => { location.hash = el.dataset.href; },
+};
+
+document.addEventListener('click', async (e) => {
+  // Close open dropdowns when clicking elsewhere.
+  $$('.dropdown').forEach((d) => { if (!d.parentElement.contains(e.target)) d.remove(); });
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (!fn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  try {
+    await fn(el, e);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+});
+
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+/* ======================================================================
+ * Dashboard
+ * ==================================================================== */
+
+async function viewDashboard() {
+  const s = await api('GET', '/api/summary');
+  setCrumbs([['Dashboard']]);
+  const tile = (label, value, cls, href) =>
+    `<div class="tile ${cls}" data-act="nav" data-href="${href}"><div class="label">${label}</div><div class="value ${value ? '' : 'zero'}">${value}</div></div>`;
+  const problems = s.problems.length
+    ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>State</th><th>Host</th><th>Service</th><th>Message</th><th class="hide-sm">Since</th></tr></thead><tbody>
+        ${s.problems.map((p) => `<tr>
+          <td>${badge(p.status)}</td>
+          <td><a href="#/hosts/${p.host_id}">${esc(p.host_name)}</a></td>
+          <td><a href="#/services/${p.id}">${esc(p.name)}</a></td>
+          <td class="msg" title="${esc(p.message)}">${esc(p.message)}</td>
+          <td class="nowrap muted hide-sm" title="${fmtTime(p.last_change)}">${ago(p.last_change)}</td></tr>`).join('')}
+      </tbody></table></div>`
+    : `<div class="empty">${ICON.check}All monitored services are fine.</div>`;
+  const groups = s.groups.length
+    ? `<div class="grid grid-groups card-body">${s.groups.map((g) => `
+        <a class="card group-card" href="#/hostgroups/${g.id}">
+          <div class="name">${dot(worst(Object.keys(g.counts)))}${esc(g.name)}</div>
+          <div class="meta">${g.hosts} host${g.hosts === 1 ? '' : 's'} ${countsChips(g.counts)}</div>
+          ${statebar(g.counts)}
+        </a>`).join('')}</div>`
+    : emptyState('No host groups defined yet');
+
+  $('#view').innerHTML = `
+    ${pageHead('Dashboard', 'Current state of your infrastructure')}
+    <div class="grid grid-tiles">
+      ${tile('Hosts', s.hosts.total, 'accent', '#/hosts')}
+      ${tile('Services', s.services.total, 'accent', '#/services')}
+      ${STATES.map((st) => tile(st, s.services.counts[st] || 0, st.toLowerCase(), `#/services?status=${st}`)).join('')}
+    </div>
+    <div class="grid grid-dash section-gap">
+      <div class="card">
+        <div class="card-head"><h2>Current problems</h2><span class="muted">${s.problems.length}</span></div>
+        ${problems}
+      </div>
+      <div>
+        <div class="card">
+          <div class="card-head"><h2>Host health</h2></div>
+          <div class="card-body">
+            ${statebar(s.hosts.counts)}
+            <div class="counts section-gap">${STATES.map((st) => `<span class="badge st-${st}">${st} · ${s.hosts.counts[st] || 0}</span>`).join(' ')}</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Host groups</h2><div class="actions"><a class="btn btn-sm" href="#/hostgroups">Manage</a></div></div>
+          ${groups}
+        </div>
+      </div>
+    </div>`;
+}
+
+/* ======================================================================
+ * Hosts
+ * ==================================================================== */
+
+async function viewHosts(_p, _q, refresh) {
+  const hosts = await api('GET', '/api/hosts');
+  setCrumbs([['Hosts']]);
+  const filter = state.filters.hosts.toLowerCase();
+  const rows = hosts.filter((h) => !filter || [h.name, h.address, h.description, ...h.groups.map((g) => g.name)].join(' ').toLowerCase().includes(filter));
+  const table = rows.length
+    ? `<div class="table-wrap"><table class="tbl"><thead><tr>
+        <th>Host</th><th>Mode</th><th class="hide-sm">Groups</th><th>Services</th><th class="hide-sm">Health</th><th></th></tr></thead><tbody>
+      ${rows.map((h) => `<tr class="${h.enabled ? '' : 'disabled'}">
+        <td><div class="name-cell">${dot(h.status)}<div><a href="#/hosts/${h.id}">${esc(h.name)}</a><div class="addr">${esc(h.address)}</div></div></div></td>
+        <td>${modeTag(h.monitoring)}${h.enabled ? '' : ' <span class="tag">disabled</span>'}</td>
+        <td class="hide-sm">${h.groups.map((g) => `<a class="tag" href="#/hostgroups/${g.id}">${esc(g.name)}</a>`).join('') || '<span class="muted">—</span>'}</td>
+        <td>${h.service_count ? countsChips(h.counts) : '<span class="muted">none</span>'}</td>
+        <td class="hide-sm">${statebar(h.counts)}</td>
+        <td><div class="row-actions">${canEdit() ? iconBtn('host-edit', 'edit', 'Edit', `data-id="${h.id}"`) + iconBtn('host-delete', 'trash', 'Delete', `data-id="${h.id}" data-name="${esc(h.name)}"`, 'btn-danger') : ''}</div></td>
+      </tr>`).join('')}
+      </tbody></table></div>`
+    : emptyState(hosts.length ? 'No hosts match your search' : 'No hosts yet - add your first host to start monitoring');
+
+  const html = `
+    ${pageHead('Hosts', `${hosts.length} host${hosts.length === 1 ? '' : 's'} monitored`, canEdit() ? btn('host-add', 'Add host', 'plus', 'btn-primary') : '')}
+    <div class="card">
+      <div class="card-head"><input class="input search" id="host-search" placeholder="Search hosts, addresses, groups…" value="${esc(state.filters.hosts)}"></div>
+      <div id="host-table">${table}</div>
+    </div>`;
+  if (refresh && $('#host-table')) {
+    $('#host-table').innerHTML = table;
+    return;
+  }
+  $('#view').innerHTML = html;
+  $('#host-search').addEventListener('input', (e) => { state.filters.hosts = e.target.value; viewHosts(null, null, true); });
+}
+
+async function hostForm(host) {
+  const groups = await api('GET', '/api/hostgroups');
+  const h = host || { name: '', address: '', description: '', monitoring: 'passive', enabled: true, groups: [] };
+  const inGroup = new Set(h.groups.map((g) => g.id));
+  openModal({
+    title: host ? `Edit host ${host.name}` : 'Add host',
+    submitLabel: host ? 'Save' : 'Create host',
+    body: `
+      <div class="form-row">
+        ${field('Name', textInput('name', h.name, 'required maxlength="128" placeholder="web01"'), '', true)}
+        ${field('Address', textInput('address', h.address, 'required placeholder="192.0.2.10, 2001:db8::10 or host.example.com"'), 'IPv4, IPv6 or DNS name', true)}
+      </div>
+      ${field('Description', textInput('description', h.description, 'placeholder="Optional"'))}
+      <div class="field"><span class="label">Monitoring mode</span>
+        <div class="choice-cards">
+          <label class="choice"><input type="radio" name="monitoring" value="passive" ${h.monitoring === 'passive' ? 'checked' : ''}>
+            <div><div class="t">Passive</div><div class="d">The server polls the host using check plugins (ICMP, DNS, NTP, Web, SSL, …).</div></div></label>
+          <label class="choice"><input type="radio" name="monitoring" value="active" ${h.monitoring === 'active' ? 'checked' : ''}>
+            <div><div class="t">Active</div><div class="d">An agent on the host reports its results to Monrustic. Agent support is coming soon.</div></div></label>
+        </div>
+      </div>
+      <div class="field"><span class="label">Host groups</span>
+        ${groups.length ? `<div class="check-list">${groups.map((g) => checkbox('groups', esc(g.name), inGroup.has(g.id), g.id)).join('')}</div>` : '<div class="help">No host groups defined yet.</div>'}
+      </div>
+      ${checkbox('enabled', 'Monitoring enabled', h.enabled)}`,
+    onSubmit: async (f) => {
+      const body = {
+        name: f.name.value,
+        address: f.address.value,
+        description: f.description.value,
+        monitoring: f.monitoring.value,
+        enabled: f.enabled.checked,
+        groups: checkedIds(f, 'groups'),
+      };
+      const saved = host ? await api('PUT', `/api/hosts/${host.id}`, body) : await api('POST', '/api/hosts', body);
+      toast(host ? 'Host saved' : 'Host created', 'ok');
+      if (!host) location.hash = `#/hosts/${saved.id}`; else render(true);
+    },
+  });
+}
+
+function servicesTable(services, showHost) {
+  if (!services.length) return emptyState('No services');
+  return `<div class="table-wrap"><table class="tbl"><thead><tr>
+      <th>State</th>${showHost ? '<th>Host</th>' : ''}<th>Service</th><th class="hide-sm">Check</th><th>Message</th>
+      <th class="hide-sm">Last check</th><th class="hide-sm">Interval</th><th></th></tr></thead><tbody>
+    ${services.map((s) => {
+      const plugin = state.plugins.find((p) => p.id === s.check_type);
+      const passive = s.host_monitoring === 'passive';
+      return `<tr class="${s.enabled ? '' : 'disabled'}">
+        <td>${badge(s.status)}</td>
+        ${showHost ? `<td><a href="#/hosts/${s.host_id}">${esc(s.host_name)}</a></td>` : ''}
+        <td><a href="#/services/${s.id}"><b>${esc(s.name)}</b></a></td>
+        <td class="hide-sm"><span class="tag">${esc(plugin ? plugin.name : s.check_type)}</span></td>
+        <td class="msg" title="${esc(s.message)}">${esc(s.message)}</td>
+        <td class="nowrap muted hide-sm" title="${fmtTime(s.last_check)}">${ago(s.last_check)}</td>
+        <td class="nowrap muted hide-sm">${dur(s.interval_s)}</td>
+        <td><div class="row-actions">
+          ${canEdit() && passive && s.enabled ? iconBtn('service-run', 'refresh', 'Run check now', `data-id="${s.id}"`) : ''}
+          ${canEdit() ? iconBtn('service-edit', 'edit', 'Edit', `data-id="${s.id}"`) + iconBtn('service-delete', 'trash', 'Delete', `data-id="${s.id}" data-name="${esc(s.name)}"`, 'btn-danger') : ''}
+        </div></td></tr>`;
+    }).join('')}
+    </tbody></table></div>`;
+}
+
+async function viewHost([id]) {
+  const [h, services] = await Promise.all([api('GET', `/api/hosts/${id}`), api('GET', `/api/services?host_id=${id}`)]);
+  setCrumbs([['Hosts', '#/hosts'], [h.name]]);
+  const active = h.monitoring === 'active';
+  const agentBox = active ? `
+    <div class="info-box section-gap">
+      <h3>Active monitoring</h3>
+      <div>This host is monitored by an agent that pushes its check results to Monrustic. The agent is not available yet;
+      services defined here stay <b>PENDING</b> until it reports. The server does not poll this host.</div>
+      ${h.agent_token ? `<div class="field section-gap"><span class="label">Agent token</span>
+        <div class="token-box"><span class="grow">${esc(h.agent_token)}</span>
+        ${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(h.agent_token)}"`)}
+        ${iconBtn('host-token', 'refresh', 'Regenerate', `data-id="${h.id}"`)}</div></div>` : ''}
+    </div>` : '';
+
+  $('#view').innerHTML = `
+    <div class="page-head">
+      <div class="detail-head"><div class="title">${dot(h.status)}<h1>${esc(h.name)}</h1></div>${modeTag(h.monitoring)}${h.enabled ? '' : '<span class="tag">disabled</span>'}</div>
+      <div class="actions">${canEdit() ? btn('host-edit', 'Edit', 'edit', '', `data-id="${h.id}"`) + btn('host-delete', 'Delete', 'trash', 'btn-danger', `data-id="${h.id}" data-name="${esc(h.name)}"`) : ''}</div>
+    </div>
+    <div class="grid grid-2">
+      <div class="card"><div class="card-body">
+        <dl class="kv">
+          <dt>Address</dt><dd class="mono">${esc(h.address)}</dd>
+          <dt>Description</dt><dd>${esc(h.description) || '<span class="muted">—</span>'}</dd>
+          <dt>Groups</dt><dd>${h.groups.map((g) => `<a class="tag" href="#/hostgroups/${g.id}">${esc(g.name)}</a>`).join('') || '<span class="muted">—</span>'}</dd>
+          <dt>Created</dt><dd>${fmtTime(h.created_at)}</dd>
+        </dl>
+      </div></div>
+      <div class="card"><div class="card-body">
+        <div class="muted small">Service states</div>
+        <div class="section-gap">${statebar(h.counts)}</div>
+        <div class="counts section-gap">${STATES.map((st) => `<span class="badge st-${st}">${st} · ${h.counts[st] || 0}</span>`).join(' ')}</div>
+      </div></div>
+    </div>
+    ${agentBox}
+    <div class="card section-gap">
+      <div class="card-head"><h2>Services</h2><span class="muted">${services.length}</span>
+        <div class="actions">${canEdit() ? btn('service-add', 'Add service', 'plus', 'btn-primary btn-sm', `data-host="${h.id}"`) : ''}</div></div>
+      ${services.length ? servicesTable(services, false) : emptyState(active ? 'No services yet. Services of active hosts will be executed by the agent.' : 'No services yet - add a check such as ICMPv4 to start monitoring.')}
+    </div>`;
+}
+
+/* ======================================================================
+ * Services
+ * ==================================================================== */
+
+async function viewServices(_p, query, refresh) {
+  if (!refresh && query.has('status')) state.filters.servicesStatus = query.get('status').toUpperCase();
+  const all = await api('GET', '/api/services');
+  setCrumbs([['Services']]);
+  const st = state.filters.servicesStatus;
+  const text = state.filters.services.toLowerCase();
+  const counts = {};
+  all.forEach((s) => { counts[s.status] = (counts[s.status] || 0) + 1; });
+  const rows = all
+    .filter((s) => !st || s.status === st)
+    .filter((s) => !text || [s.name, s.host_name, s.check_type, s.message].join(' ').toLowerCase().includes(text))
+    .sort((a, b) => SEVERITY[b.status] - SEVERITY[a.status]);
+  const chips = `<div class="filters">
+      <button class="chip ${st ? '' : 'active'}" data-act="status-filter" data-status="">All <span class="n">${all.length}</span></button>
+      ${STATES.map((s) => `<button class="chip ${st === s ? 'active' : ''}" data-act="status-filter" data-status="${s}">${dot(s)} ${s} <span class="n">${counts[s] || 0}</span></button>`).join('')}
+    </div>`;
+  const table = rows.length ? servicesTable(rows, true) : emptyState(all.length ? 'No services match the filter' : 'No services yet - open a host to add services.');
+  if (refresh && $('#svc-table')) {
+    $('#svc-chips').innerHTML = chips;
+    $('#svc-table').innerHTML = table;
+    return;
+  }
+  $('#view').innerHTML = `
+    ${pageHead('Services', 'All checks across all hosts', canEdit() ? btn('service-add', 'Add service', 'plus', 'btn-primary') : '')}
+    <div class="card">
+      <div class="card-head"><div id="svc-chips" class="grow">${chips}</div><input class="input search" id="svc-search" placeholder="Search…" value="${esc(state.filters.services)}"></div>
+      <div id="svc-table">${table}</div>
+    </div>`;
+  $('#svc-search').addEventListener('input', (e) => { state.filters.services = e.target.value; viewServices(null, query, true); });
+}
+
+function paramInput(spec, value) {
+  const name = `p_${spec.name}`;
+  const v = value === undefined || value === null ? spec.default : value;
+  switch (spec.type) {
+    case 'bool':
+      return `<div class="field">${checkbox(name, esc(spec.label), !!v)}${spec.help ? `<div class="help">${esc(spec.help)}</div>` : ''}</div>`;
+    case 'select':
+      return field(spec.label, selectInput(name, spec.options.map((o) => [o, o]), v), spec.help, spec.required);
+    case 'number':
+      return field(spec.label, `<input class="input" type="number" step="any" name="${name}" value="${v === null || v === undefined ? '' : esc(v)}">`, spec.help, spec.required);
+    default:
+      return field(spec.label, textInput(name, v ?? '', spec.required ? 'required' : ''), spec.help, spec.required);
+  }
+}
+
+function readParams(form, plugin) {
+  const out = {};
+  for (const spec of plugin.params) {
+    const el = form.elements[`p_${spec.name}`];
+    if (!el) continue;
+    if (spec.type === 'bool') out[spec.name] = el.checked;
+    else if (spec.type === 'number') out[spec.name] = el.value === '' ? null : Number(el.value);
+    else out[spec.name] = el.value;
+  }
+  return out;
+}
+
+async function serviceForm(svc, hostId) {
+  const hosts = await api('GET', '/api/hosts');
+  if (!hosts.length) { toast('Create a host first', 'error'); return; }
+  const s = svc || { host_id: hostId || hosts[0].id, name: '', check_type: state.plugins[0]?.id, params: {}, interval_s: 60, timeout_s: 10, enabled: true };
+  openModal({
+    title: svc ? `Edit service ${svc.name}` : 'Add service',
+    submitLabel: svc ? 'Save' : 'Create service',
+    wide: true,
+    body: `
+      <div class="form-row">
+        ${field('Host', selectInput('host_id', hosts.map((h) => [h.id, `${h.name} (${h.address})${h.monitoring === 'active' ? ' - active' : ''}`]), s.host_id), '', true)}
+        ${field('Check type', selectInput('check_type', state.plugins.map((p) => [p.id, p.name + (p.kind === 'script' ? ' (script)' : '')]), s.check_type), '', true)}
+      </div>
+      <div class="help" id="plugin-desc"></div>
+      <div class="form-row-3 section-gap">
+        ${field('Service name', textInput('name', s.name, 'required maxlength="128"'), '', true)}
+        ${field('Interval (seconds)', `<input class="input" type="number" name="interval_s" min="10" max="86400" value="${esc(s.interval_s)}">`)}
+        ${field('Timeout (seconds)', `<input class="input" type="number" name="timeout_s" min="1" max="300" value="${esc(s.timeout_s)}">`)}
+      </div>
+      <div class="form-section">Check parameters</div>
+      <div id="plugin-params" class="form-row"></div>
+      ${checkbox('enabled', 'Service enabled', s.enabled)}`,
+    onMount: (f) => {
+      let lastAutoName = svc ? null : '';
+      const renderParams = () => {
+        const p = state.plugins.find((x) => x.id === f.check_type.value);
+        if (!p) return;
+        $('#plugin-desc', f).textContent = p.description;
+        const values = p.id === s.check_type ? s.params : {};
+        $('#plugin-params', f).innerHTML = p.params.map((spec) => paramInput(spec, values[spec.name])).join('') || '<div class="muted">This check has no parameters.</div>';
+        if (lastAutoName !== null && (f.name.value === '' || f.name.value === lastAutoName)) {
+          f.name.value = p.name;
+          lastAutoName = p.name;
+        }
+      };
+      f.check_type.addEventListener('change', renderParams);
+      renderParams();
+    },
+    onSubmit: async (f) => {
+      const plugin = state.plugins.find((x) => x.id === f.check_type.value);
+      const body = {
+        host_id: Number(f.host_id.value),
+        name: f.name.value,
+        check_type: f.check_type.value,
+        params: readParams(f, plugin),
+        interval_s: Number(f.interval_s.value),
+        timeout_s: Number(f.timeout_s.value),
+        enabled: f.enabled.checked,
+      };
+      if (svc) await api('PUT', `/api/services/${svc.id}`, body); else await api('POST', '/api/services', body);
+      toast(svc ? 'Service saved' : 'Service created', 'ok');
+      render(true);
+    },
+  });
+}
+
+/* ---------- Charts ---------- */
+
+function lineChart(container, points, unit) {
+  const W = Math.max(320, container.clientWidth || 800);
+  const H = 200;
+  const pad = { l: 48, r: 12, t: 12, b: 24 };
+  if (points.length < 2) {
+    container.innerHTML = emptyState('Not enough data for a chart yet');
+    return;
+  }
+  const t0 = points[0].t;
+  const t1 = points[points.length - 1].t;
+  const vals = points.map((p) => p.v);
+  let vmin = Math.min(0, ...vals);
+  let vmax = Math.max(...vals);
+  if (vmax === vmin) vmax = vmin + 1;
+  vmax += (vmax - vmin) * 0.1;
+  const x = (t) => pad.l + ((t - t0) / Math.max(1, t1 - t0)) * (W - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - (v - vmin) / (vmax - vmin)) * (H - pad.t - pad.b);
+  const line = points.map((p, i) => `${i ? 'L' : 'M'}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join('');
+  const area = `${line}L${x(t1).toFixed(1)},${y(vmin)}L${x(t0).toFixed(1)},${y(vmin)}Z`;
+  let grid = '';
+  for (let i = 0; i <= 4; i++) {
+    const v = vmin + ((vmax - vmin) * i) / 4;
+    grid += `<line class="grid-line" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${pad.l - 6}" y="${y(v) + 3}" text-anchor="end">${fmtNum(v)}</text>`;
+  }
+  const span = t1 - t0;
+  for (let i = 0; i <= 4; i++) {
+    const t = t0 + (span * i) / 4;
+    const d = new Date(t * 1000);
+    const label = span > 86400 * 2 ? d.toLocaleDateString([], { month: 'short', day: 'numeric' }) : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    grid += `<text class="axis" x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}">${label}</text>`;
+  }
+  container.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+      <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a1a" stop-opacity="0.35"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></linearGradient></defs>
+      ${grid}<path class="area" d="${area}"/><path class="line" d="${line}"/>
+      <line class="cursor hidden" y1="${pad.t}" y2="${H - pad.b}"/><circle class="cursor-dot hidden" r="4"/>
+    </svg><div class="chart-tip hidden"></div>`;
+  const svg = $('svg', container);
+  const cur = $('.cursor', svg);
+  const cdot = $('.cursor-dot', svg);
+  const tip = $('.chart-tip', container);
+  svg.addEventListener('mousemove', (e) => {
+    const rect = svg.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * W;
+    let best = 0;
+    for (let i = 1; i < points.length; i++) if (Math.abs(x(points[i].t) - mx) < Math.abs(x(points[best].t) - mx)) best = i;
+    const p = points[best];
+    const px = x(p.t);
+    const py = y(p.v);
+    cur.setAttribute('x1', px); cur.setAttribute('x2', px);
+    cdot.setAttribute('cx', px); cdot.setAttribute('cy', py);
+    cur.classList.remove('hidden'); cdot.classList.remove('hidden');
+    tip.classList.remove('hidden');
+    tip.innerHTML = `<b>${fmtNum(p.v)} ${esc(unit)}</b><br><span class="muted">${fmtTime(p.t)}</span>`;
+    const left = (px / W) * rect.width;
+    tip.style.left = `${Math.min(rect.width - 170, Math.max(0, left + 12))}px`;
+    tip.style.top = `${(py / H) * rect.height - 10}px`;
+  });
+  svg.addEventListener('mouseleave', () => { cur.classList.add('hidden'); cdot.classList.add('hidden'); tip.classList.add('hidden'); });
+}
+
+function timeline(history, hours) {
+  if (!history.length) return '';
+  const now = Date.now() / 1000;
+  const t0 = now - hours * 3600;
+  const W = 1000;
+  const xs = (t) => ((Math.max(t, t0) - t0) / (now - t0)) * W;
+  const rects = history.map((r, i) => {
+    const next = i + 1 < history.length ? history[i + 1].ts : now;
+    const x1 = xs(r.ts);
+    return `<rect class="fill-${esc(r.status)}" x="${x1.toFixed(2)}" y="0" width="${Math.max(0.5, xs(next) - x1).toFixed(2)}" height="18"><title>${esc(r.status)} · ${fmtTime(r.ts)}</title></rect>`;
+  }).join('');
+  return `<div class="timeline"><svg viewBox="0 0 ${W} 18" preserveAspectRatio="none"><rect class="fill-PENDING" x="0" y="0" width="${W}" height="18" opacity="0.25"/>${rects}</svg></div>`;
+}
+
+async function viewService([id]) {
+  const hours = state.historyHours;
+  const [s, history] = await Promise.all([api('GET', `/api/services/${id}`), api('GET', `/api/services/${id}/history?hours=${hours}`)]);
+  setCrumbs([['Hosts', '#/hosts'], [s.host_name, `#/hosts/${s.host_id}`], [s.name]]);
+  const plugin = state.plugins.find((p) => p.id === s.check_type);
+  const metricNames = [...new Set(history.flatMap((h) => h.metrics.map((m) => m.label)))];
+  if (!metricNames.includes(state.metric)) state.metric = metricNames[0] || null;
+  const passive = s.host_monitoring === 'passive';
+  const params = Object.entries(s.params).filter(([, v]) => v !== '' && v !== null);
+
+  $('#view').innerHTML = `
+    <div class="page-head">
+      <div><div class="detail-head"><div class="title"><h1>${esc(s.name)}</h1></div>${badge(s.status)}</div>
+        <div class="sub muted">on <a href="#/hosts/${s.host_id}">${esc(s.host_name)}</a> · ${esc(plugin ? plugin.name : s.check_type)}</div></div>
+      <div class="actions">
+        ${canEdit() && passive && s.enabled ? btn('service-run', 'Run now', 'refresh', 'btn-primary', `data-id="${s.id}"`) : ''}
+        ${canEdit() ? btn('service-edit', 'Edit', 'edit', '', `data-id="${s.id}"`) + btn('service-delete', 'Delete', 'trash', 'btn-danger', `data-id="${s.id}" data-name="${esc(s.name)}"`) : ''}
+      </div>
+    </div>
+    <div class="grid grid-2">
+      <div class="card"><div class="card-head"><h2>Status</h2></div><div class="card-body">
+        <dl class="kv">
+          <dt>Message</dt><dd>${esc(s.message) || '—'}</dd>
+          <dt>Metrics</dt><dd>${s.metrics.map((m) => `<span class="tag">${esc(m.label)}: ${fmtNum(m.value)} ${esc(m.unit)}</span>`).join('') || '—'}</dd>
+          <dt>Last check</dt><dd>${fmtTime(s.last_check)} <span class="muted">(${ago(s.last_check)})</span></dd>
+          <dt>State since</dt><dd>${fmtTime(s.last_change)} <span class="muted">(${ago(s.last_change)})</span></dd>
+          <dt>Next check</dt><dd>${passive && s.enabled ? `${fmtTime(s.next_check)} <span class="muted">(${ago(s.next_check)})</span>` : '<span class="muted">not scheduled by server</span>'}</dd>
+        </dl>
+      </div></div>
+      <div class="card"><div class="card-head"><h2>Configuration</h2></div><div class="card-body">
+        <dl class="kv">
+          <dt>Check type</dt><dd>${esc(plugin ? plugin.name : s.check_type)} <span class="muted mono">${esc(s.check_type)}</span></dd>
+          <dt>Interval</dt><dd>${dur(s.interval_s)}</dd>
+          <dt>Timeout</dt><dd>${dur(s.timeout_s)}</dd>
+          <dt>Enabled</dt><dd>${s.enabled ? 'yes' : 'no'}</dd>
+          ${params.map(([k, v]) => {
+            const spec = plugin && plugin.params.find((p) => p.name === k);
+            return `<dt>${esc(spec ? spec.label : k)}</dt><dd class="mono">${esc(typeof v === 'boolean' ? (v ? 'yes' : 'no') : v)}</dd>`;
+          }).join('')}
+        </dl>
+      </div></div>
+    </div>
+    <div class="card section-gap">
+      <div class="card-head"><h2>History</h2>
+        <div class="metric-tabs">${metricNames.map((m) => `<button class="chip ${m === state.metric ? 'active' : ''}" data-act="metric-select" data-metric="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+        <div class="actions filters">${[[1, '1h'], [6, '6h'], [24, '24h'], [168, '7d']].map(([h, l]) => `<button class="chip ${h === hours ? 'active' : ''}" data-act="history-hours" data-hours="${h}">${l}</button>`).join('')}</div>
+      </div>
+      <div class="card-body">
+        ${timeline(history, hours)}
+        <div class="chart section-gap" id="chart"></div>
+      </div>
+    </div>
+    <div class="card section-gap">
+      <div class="card-head"><h2>Recent results</h2><span class="muted">${history.length}</span></div>
+      ${history.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Time</th><th>State</th><th>Message</th><th class="hide-sm right">Duration</th></tr></thead><tbody>
+        ${history.slice(-50).reverse().map((r) => `<tr><td class="nowrap muted">${fmtTime(r.ts)}</td><td>${badge(r.status)}</td><td class="msg" title="${esc(r.message)}">${esc(r.message)}</td><td class="nowrap muted hide-sm right">${fmtNum(r.duration_ms)} ms</td></tr>`).join('')}
+      </tbody></table></div>` : emptyState(passive ? 'No results yet' : 'No results yet - waiting for the agent')}
+    </div>`;
+
+  if (state.metric) {
+    let unit = '';
+    const points = history.flatMap((h) => h.metrics.filter((m) => m.label === state.metric).map((m) => { unit = m.unit; return { t: h.ts, v: m.value }; }));
+    lineChart($('#chart'), points, unit);
+  } else {
+    $('#chart').innerHTML = emptyState('No metrics recorded');
+  }
+}
+
+/* ======================================================================
+ * Host groups
+ * ==================================================================== */
+
+async function viewHostGroups() {
+  const groups = await api('GET', '/api/hostgroups');
+  setCrumbs([['Host Groups']]);
+  $('#view').innerHTML = `
+    ${pageHead('Host Groups', 'Organize hosts into logical groups', canEdit() ? btn('group-add', 'Add group', 'plus', 'btn-primary') : '')}
+    ${groups.length ? `<div class="grid grid-groups">${groups.map((g) => `
+      <div class="card group-card">
+        <div class="name">${dot(g.status)}<a href="#/hostgroups/${g.id}">${esc(g.name)}</a>
+          <span class="grow"></span>
+          ${canEdit() ? iconBtn('group-edit', 'edit', 'Edit', `data-id="${g.id}"`) + iconBtn('group-delete', 'trash', 'Delete', `data-id="${g.id}" data-name="${esc(g.name)}"`, 'btn-danger') : ''}
+        </div>
+        <div class="meta">${esc(g.description) || '&nbsp;'}</div>
+        <div class="meta">${g.hosts.length} host${g.hosts.length === 1 ? '' : 's'} ${countsChips(g.counts)}</div>
+        ${statebar(g.counts)}
+      </div>`).join('')}</div>` : `<div class="card">${emptyState('No host groups yet')}</div>`}`;
+}
+
+async function viewHostGroup([id]) {
+  const g = await api('GET', `/api/hostgroups/${id}`);
+  setCrumbs([['Host Groups', '#/hostgroups'], [g.name]]);
+  $('#view').innerHTML = `
+    <div class="page-head">
+      <div><div class="detail-head"><div class="title">${dot(g.status)}<h1>${esc(g.name)}</h1></div></div>
+        <div class="sub muted">${esc(g.description)}</div></div>
+      <div class="actions">${canEdit() ? btn('group-edit', 'Edit', 'edit', '', `data-id="${g.id}"`) + btn('group-delete', 'Delete', 'trash', 'btn-danger', `data-id="${g.id}" data-name="${esc(g.name)}"`) : ''}</div>
+    </div>
+    <div class="card">
+      <div class="card-head"><h2>Hosts</h2><span class="muted">${g.hosts.length}</span></div>
+      ${g.hosts.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Host</th><th>Mode</th><th>State</th></tr></thead><tbody>
+        ${g.hosts.map((h) => `<tr><td><div class="name-cell">${dot(h.status)}<div><a href="#/hosts/${h.id}">${esc(h.name)}</a><div class="addr">${esc(h.address)}</div></div></div></td><td>${modeTag(h.monitoring)}</td><td>${badge(h.status)}</td></tr>`).join('')}
+      </tbody></table></div>` : emptyState('This group has no hosts')}
+    </div>`;
+}
+
+async function hostGroupForm(group) {
+  const hosts = await api('GET', '/api/hosts');
+  const g = group || { name: '', description: '', hosts: [] };
+  const members = new Set(g.hosts.map((h) => h.id));
+  openModal({
+    title: group ? `Edit group ${group.name}` : 'Add host group',
+    submitLabel: group ? 'Save' : 'Create group',
+    body: `
+      ${field('Name', textInput('name', g.name, 'required maxlength="128"'), '', true)}
+      ${field('Description', textInput('description', g.description))}
+      <div class="field"><span class="label">Hosts</span>
+        ${hosts.length ? `<div class="check-list">${hosts.map((h) => `<label class="check"><input type="checkbox" name="hosts" value="${h.id}" ${members.has(h.id) ? 'checked' : ''}> ${esc(h.name)}<span class="sub">${esc(h.address)}</span></label>`).join('')}</div>` : '<div class="help">No hosts defined yet.</div>'}
+      </div>`,
+    onSubmit: async (f) => {
+      const body = { name: f.name.value, description: f.description.value, hosts: checkedIds(f, 'hosts') };
+      if (group) await api('PUT', `/api/hostgroups/${group.id}`, body); else await api('POST', '/api/hostgroups', body);
+      toast(group ? 'Group saved' : 'Group created', 'ok');
+      render(true);
+    },
+  });
+}
+
+/* ======================================================================
+ * Plugins
+ * ==================================================================== */
+
+async function viewPlugins() {
+  state.plugins = await api('GET', '/api/check-types');
+  setCrumbs([['Check Plugins']]);
+  $('#view').innerHTML = `
+    ${pageHead('Check Plugins', 'Passive check types available for services', isAdmin() ? btn('plugins-reload', 'Reload plugins', 'refresh') : '')}
+    <div class="info-box">
+      <h3>Custom checks</h3>
+      Additional passive checks can be added without recompiling: place a YAML definition (and its script) in the plugin
+      directory configured in <code>monrustic.yaml</code> and click <b>Reload plugins</b>. Scripts follow the Nagios
+      exit code convention (0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN).
+    </div>
+    <div class="grid grid-2 section-gap">
+      ${state.plugins.map((p) => `
+        <div class="card plugin-card">
+          <div class="card-head"><h2>${esc(p.name)}</h2><span class="tag kind-${esc(p.kind)}">${esc(p.kind)}</span><span class="muted mono small">${esc(p.id)}</span></div>
+          <div class="card-body">
+            <div class="muted">${esc(p.description)}</div>
+            ${p.params.length ? `<div class="param-list section-gap">${p.params.map((s) => `<span class="pname">${esc(s.name)}</span><span class="muted">${esc(s.type)}</span><span>${esc(s.label)}${s.default !== '' && s.default !== null ? ` <span class="muted">(default: ${esc(s.default)})</span>` : ''}</span>`).join('')}</div>` : ''}
+          </div>
+        </div>`).join('')}
+    </div>`;
+}
+
+/* ======================================================================
+ * Users & user groups
+ * ==================================================================== */
+
+const ROLE_HELP = 'Viewer: read only · Editor: manage hosts, groups and services · Admin: everything including users';
+
+async function viewUsers() {
+  if (!isAdmin()) { $('#view').innerHTML = emptyState('Administrator permissions required'); return; }
+  const [users, groups] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/usergroups')]);
+  setCrumbs([['Users']]);
+  const gname = Object.fromEntries(groups.map((g) => [g.id, g.name]));
+  $('#view').innerHTML = `
+    ${pageHead('Users', 'Accounts of the internal user database', btn('user-add', 'Add user', 'plus', 'btn-primary'))}
+    <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr>
+      <th>User</th><th class="hide-sm">E-mail</th><th>Role</th><th class="hide-sm">Groups</th><th class="hide-sm">Last login</th><th></th></tr></thead><tbody>
+      ${users.map((u) => `<tr class="${u.enabled ? '' : 'disabled'}">
+        <td><div class="name-cell"><span class="avatar">${esc((u.display_name || u.username).slice(0, 1))}</span><div>${esc(u.username)}<div class="addr">${esc(u.display_name)}</div></div></div></td>
+        <td class="hide-sm">${esc(u.email) || '<span class="muted">—</span>'}</td>
+        <td><span class="tag role-${esc(u.role)}">${esc(u.role)}</span>${u.enabled ? '' : '<span class="tag">disabled</span>'}</td>
+        <td class="hide-sm">${u.groups.map((g) => `<span class="tag">${esc(gname[g] || g)}</span>`).join('') || '<span class="muted">—</span>'}</td>
+        <td class="muted hide-sm" title="${fmtTime(u.last_login)}">${ago(u.last_login)}</td>
+        <td><div class="row-actions">${iconBtn('user-edit', 'edit', 'Edit', `data-id="${u.id}"`)}${u.id !== state.me.id ? iconBtn('user-delete', 'trash', 'Delete', `data-id="${u.id}" data-name="${esc(u.username)}"`, 'btn-danger') : ''}</div></td>
+      </tr>`).join('')}
+    </tbody></table></div></div>`;
+}
+
+async function userForm(user) {
+  const groups = await api('GET', '/api/usergroups');
+  const u = user || { username: '', display_name: '', email: '', role: 'viewer', enabled: true, groups: [] };
+  const member = new Set(u.groups);
+  openModal({
+    title: user ? `Edit user ${user.username}` : 'Add user',
+    submitLabel: user ? 'Save' : 'Create user',
+    body: `
+      <div class="form-row">
+        ${field('Username', textInput('username', u.username, 'required maxlength="64" autocomplete="off"'), '', true)}
+        ${field('Display name', textInput('display_name', u.display_name))}
+      </div>
+      <div class="form-row">
+        ${field('E-mail', textInput('email', u.email, 'type="email"'))}
+        ${field(user ? 'New password' : 'Password', '<input class="input" type="password" name="password" autocomplete="new-password">', user ? 'Leave empty to keep the current password' : 'At least 8 characters', !user)}
+      </div>
+      ${field('Role', selectInput('role', [['viewer', 'Viewer'], ['editor', 'Editor'], ['admin', 'Administrator']], u.role), ROLE_HELP)}
+      <div class="field"><span class="label">User groups</span>
+        ${groups.length ? `<div class="check-list">${groups.map((g) => `<label class="check"><input type="checkbox" name="groups" value="${g.id}" ${member.has(g.id) ? 'checked' : ''}> ${esc(g.name)}<span class="sub">${esc(g.role)}</span></label>`).join('')}</div>` : '<div class="help">No user groups defined yet.</div>'}
+        <div class="help">The effective role is the highest of the user's role and the roles of its groups.</div>
+      </div>
+      ${checkbox('enabled', 'Account enabled', u.enabled)}`,
+    onSubmit: async (f) => {
+      const body = {
+        username: f.username.value,
+        display_name: f.display_name.value,
+        email: f.email.value,
+        password: f.password.value,
+        role: f.role.value,
+        enabled: f.enabled.checked,
+        groups: checkedIds(f, 'groups'),
+      };
+      if (user) await api('PUT', `/api/users/${user.id}`, body); else await api('POST', '/api/users', body);
+      toast(user ? 'User saved' : 'User created', 'ok');
+      if (user && user.id === state.me.id) state.me = await api('GET', '/api/me');
+      render(true);
+    },
+  });
+}
+
+async function viewUserGroups() {
+  if (!isAdmin()) { $('#view').innerHTML = emptyState('Administrator permissions required'); return; }
+  const [groups, users] = await Promise.all([api('GET', '/api/usergroups'), api('GET', '/api/users')]);
+  setCrumbs([['User Groups']]);
+  const uname = Object.fromEntries(users.map((u) => [u.id, u.username]));
+  $('#view').innerHTML = `
+    ${pageHead('User Groups', 'Grant roles to several users at once', btn('ugroup-add', 'Add user group', 'plus', 'btn-primary'))}
+    <div class="card">${groups.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Group</th><th>Role</th><th>Members</th><th></th></tr></thead><tbody>
+      ${groups.map((g) => `<tr>
+        <td><b>${esc(g.name)}</b><div class="muted small">${esc(g.description)}</div></td>
+        <td><span class="tag role-${esc(g.role)}">${esc(g.role)}</span></td>
+        <td>${g.members.map((m) => `<span class="tag">${esc(uname[m] || m)}</span>`).join('') || '<span class="muted">—</span>'}</td>
+        <td><div class="row-actions">${iconBtn('ugroup-edit', 'edit', 'Edit', `data-id="${g.id}"`)}${iconBtn('ugroup-delete', 'trash', 'Delete', `data-id="${g.id}" data-name="${esc(g.name)}"`, 'btn-danger')}</div></td>
+      </tr>`).join('')}
+    </tbody></table></div>` : emptyState('No user groups yet')}</div>`;
+}
+
+async function userGroupForm(group) {
+  const users = await api('GET', '/api/users');
+  const g = group || { name: '', description: '', role: 'viewer', members: [] };
+  const member = new Set(g.members);
+  openModal({
+    title: group ? `Edit user group ${group.name}` : 'Add user group',
+    submitLabel: group ? 'Save' : 'Create group',
+    body: `
+      ${field('Name', textInput('name', g.name, 'required maxlength="128"'), '', true)}
+      ${field('Description', textInput('description', g.description))}
+      ${field('Role', selectInput('role', [['viewer', 'Viewer'], ['editor', 'Editor'], ['admin', 'Administrator']], g.role), ROLE_HELP)}
+      <div class="field"><span class="label">Members</span>
+        <div class="check-list">${users.map((u) => `<label class="check"><input type="checkbox" name="members" value="${u.id}" ${member.has(u.id) ? 'checked' : ''}> ${esc(u.username)}<span class="sub">${esc(u.display_name)}</span></label>`).join('')}</div>
+      </div>`,
+    onSubmit: async (f) => {
+      const body = { name: f.name.value, description: f.description.value, role: f.role.value, members: checkedIds(f, 'members') };
+      if (group) await api('PUT', `/api/usergroups/${group.id}`, body); else await api('POST', '/api/usergroups', body);
+      toast(group ? 'User group saved' : 'User group created', 'ok');
+      render(true);
+    },
+  });
+}
+
+/* ======================================================================
+ * Account
+ * ==================================================================== */
+
+async function viewAccount(_p, _q, refresh) {
+  if (refresh) return;
+  setCrumbs([['Account']]);
+  const me = state.me;
+  $('#view').innerHTML = `
+    ${pageHead('Account', 'Your profile and password')}
+    <div class="grid grid-2">
+      <div class="card"><div class="card-head"><h2>Profile</h2></div><div class="card-body">
+        <dl class="kv"><dt>Username</dt><dd>${esc(me.username)}</dd><dt>Display name</dt><dd>${esc(me.display_name) || '—'}</dd><dt>Role</dt><dd><span class="tag role-${esc(me.role)}">${esc(me.role)}</span></dd></dl>
+      </div></div>
+      <form class="card" id="pw-form"><div class="card-head"><h2>Change password</h2></div><div class="card-body">
+        <div id="pw-error"></div>
+        ${field('Current password', '<input class="input" type="password" name="current" autocomplete="current-password" required>')}
+        ${field('New password', '<input class="input" type="password" name="new1" autocomplete="new-password" required>', 'At least 8 characters')}
+        ${field('Repeat new password', '<input class="input" type="password" name="new2" autocomplete="new-password" required>')}
+        <button class="btn btn-primary" type="submit">${ICON.key}<span>Change password</span></button>
+      </div></form>
+    </div>`;
+  $('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const err = $('#pw-error');
+    err.innerHTML = '';
+    if (f.new1.value !== f.new2.value) { err.innerHTML = '<div class="form-error">The new passwords do not match</div>'; return; }
+    try {
+      await api('POST', '/api/me/password', { current_password: f.current.value, new_password: f.new1.value });
+      f.reset();
+      state.me = await api('GET', '/api/me');
+      renderBanner();
+      toast('Password changed', 'ok');
+    } catch (ex) {
+      err.innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+    }
+  });
+}
+
+boot();
