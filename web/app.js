@@ -662,10 +662,10 @@ function servicesTable(services, showHost) {
       const passive = s.host_monitoring === 'passive';
       return `<tr class="${s.enabled ? '' : 'disabled'}">
         <td>${badge(s.status)}</td>
-        ${showHost ? `<td><a href="#/hosts/${s.host_id}">${esc(s.host_name)}</a></td>` : ''}
-        <td><a href="#/services/${s.id}"><b>${esc(s.name)}</b></a></td>
-        <td class="hide-sm"><span class="tag">${esc(plugin ? plugin.name : s.check_type)}</span></td>
-        <td class="msg" title="${esc(s.message)}">${esc(s.message)}</td>
+        ${showHost ? `<td class="nowrap"><a href="#/hosts/${s.host_id}">${esc(s.host_name)}</a></td>` : ''}
+        <td class="nowrap"><a href="#/services/${s.id}"><b>${esc(s.name)}</b></a></td>
+        <td class="hide-sm nowrap"><span class="tag">${esc(plugin ? plugin.name : s.check_type)}</span></td>
+        <td class="msg msg-fill" title="${esc(s.message)}">${esc(s.message)}</td>
         <td class="nowrap muted hide-sm" title="${fmtTime(s.last_check)}">${ago(s.last_check)}</td>
         <td class="nowrap muted hide-sm">${dur(s.interval_s)}</td>
         <td><div class="row-actions">

@@ -99,7 +99,7 @@ h3 { font-size: 14px; }
 .dropdown a:hover, .dropdown button:hover { background: var(--panel-3); text-decoration: none; }
 .dropdown .meta { padding: 8px 10px 10px; border-bottom: 1px solid var(--border); margin-bottom: 4px; color: var(--muted); font-size: 12px; }
 
-.content { padding: 24px 28px 48px; max-width: 1500px; width: 100%; }
+.content { padding: 24px 28px 48px; max-width: 1800px; width: 100%; }
 .page-head { display: flex; align-items: flex-end; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }
 .page-head .sub { color: var(--muted); margin-top: 4px; }
 .page-head .actions { margin-left: auto; display: flex; gap: 8px; flex-wrap: wrap; }
@@ -175,6 +175,8 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .tbl tr:last-child td { border-bottom: 0; }
 .tbl tbody tr:hover td { background: rgba(255, 255, 255, 0.018); }
 .tbl .msg { color: var(--text-2); max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Takes the remaining width and truncates, so the other columns never wrap. */
+.tbl td.msg-fill { max-width: 0; width: 100%; min-width: 160px; }
 .tbl .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
 .tbl tr.disabled td { opacity: 0.5; }
 .name-cell { display: flex; align-items: center; gap: 10px; font-weight: 600; }
