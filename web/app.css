@@ -312,3 +312,45 @@ textarea.input { height: auto; min-height: 70px; padding: 8px 11px; resize: vert
   .hide-sm { display: none; }
 }
 .grid-dash .tbl .msg { max-width: 320px; }
+
+/* ---------- Host state ---------- */
+.tag.hs-UP { color: var(--ok); border-color: rgba(60, 207, 122, 0.35); }
+.tag.hs-DOWN { color: var(--critical); border-color: rgba(240, 82, 79, 0.45); }
+.tag.hs-UNREACHABLE { color: var(--unknown); border-color: rgba(179, 140, 246, 0.4); }
+.tag.hs-PENDING { color: var(--pending); }
+
+/* ---------- Map ---------- */
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); font-weight: 600; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.legend-dot { width: 10px; height: 10px; border-radius: 3px; background: var(--pending); }
+.legend-dot.hs-UP { background: var(--ok); }
+.legend-dot.hs-DOWN { background: var(--critical); }
+.legend-dot.hs-UNREACHABLE { background: var(--unknown); }
+.map-wrap { position: relative; height: calc(100vh - 290px); min-height: 420px; overflow: hidden; cursor: grab; touch-action: none; user-select: none;
+  background-color: var(--black); background-image: radial-gradient(var(--panel-3) 1px, transparent 1px); background-size: 22px 22px; }
+.map-wrap.dragging { cursor: grabbing; }
+.map-wrap svg { width: 100%; height: 100%; display: block; }
+.map-help { padding: 8px 16px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--border); }
+.map-label { fill: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.map-edge { fill: none; stroke: var(--border-2); stroke-width: 2; }
+.map-edge.broken { stroke: var(--critical); stroke-dasharray: 6 5; opacity: 0.8; }
+.map-node { cursor: pointer; }
+.map-node .box { fill: var(--panel-2); stroke: var(--border-2); stroke-width: 1.5; }
+.map-node:hover .box { fill: var(--panel-3); stroke: var(--orange-line); }
+.map-node .bar { fill: var(--pending); }
+.map-node .name { fill: var(--text); font-size: 13.5px; font-weight: 700; }
+.map-node .addr { fill: var(--muted); font-size: 11px; font-family: var(--mono); }
+.map-node .svc-text { fill: var(--text-2); font-size: 11px; }
+.map-node .state { fill: var(--pending); font-size: 9.5px; font-weight: 700; letter-spacing: 0.06em; }
+.map-node .svc { fill: var(--pending); }
+.map-node .svc.st-OK { fill: var(--ok); }
+.map-node .svc.st-WARNING { fill: var(--warning); }
+.map-node .svc.st-CRITICAL { fill: var(--critical); }
+.map-node .svc.st-UNKNOWN { fill: var(--unknown); }
+.map-node.hs-UP .bar { fill: var(--ok); }
+.map-node.hs-UP .state { fill: var(--ok); }
+.map-node.hs-DOWN .bar, .map-node.hs-DOWN .state { fill: var(--critical); }
+.map-node.hs-DOWN .box { stroke: rgba(240, 82, 79, 0.7); fill: #2a1a1c; }
+.map-node.hs-UNREACHABLE .bar, .map-node.hs-UNREACHABLE .state { fill: var(--unknown); }
+.map-node.hs-UNREACHABLE .box { stroke: rgba(179, 140, 246, 0.55); stroke-dasharray: 5 4; }
+.map-node.disabled { opacity: 0.45; }

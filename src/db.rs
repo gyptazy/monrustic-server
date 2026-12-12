@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS host_group_members (
     PRIMARY KEY (group_id, host_id)
 );
 
+-- Host dependencies: a host is only reachable through its parents.
+CREATE TABLE IF NOT EXISTS host_parents (
+    host_id   INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    parent_id INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    PRIMARY KEY (host_id, parent_id),
+    CHECK (host_id <> parent_id)
+);
+
 CREATE TABLE IF NOT EXISTS services (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     host_id     INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,

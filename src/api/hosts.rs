@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -30,6 +30,9 @@ pub struct HostInput {
     enabled: bool,
     #[serde(default)]
     groups: Vec<i64>,
+    /// `None` keeps the current parents on update.
+    #[serde(default)]
+    parents: Option<Vec<i64>>,
 }
 
 /// Selectable operating systems: id, display name, and label/colour of the fallback badge
@@ -135,6 +138,103 @@ fn set_host_groups(conn: &Connection, host_id: i64, groups: &[i64]) -> ApiResult
     Ok(())
 }
 
+/// Replaces the parents of a host, rejecting unknown hosts and dependency cycles.
+fn set_host_parents(conn: &Connection, host_id: i64, parents: &[i64]) -> ApiResult<()> {
+    let mut edges: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT host_id, parent_id FROM host_parents")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+            let (h, p) = row?;
+            edges.entry(h).or_default().push(p);
+        }
+    }
+    for &p in parents {
+        if p == host_id {
+            return Err(ApiError::BadRequest("a host cannot be its own parent".into()));
+        }
+        let name: Option<String> = conn
+            .query_row("SELECT name FROM hosts WHERE id = ?1", params![p], |r| r.get(0))
+            .optional()?;
+        let Some(name) = name else {
+            return Err(ApiError::BadRequest(format!("parent host {p} does not exist")));
+        };
+        // Walk up from the new parent: reaching this host again would create a cycle.
+        let mut stack = vec![p];
+        let mut seen = std::collections::BTreeSet::new();
+        while let Some(h) = stack.pop() {
+            if h == host_id {
+                return Err(ApiError::BadRequest(format!("'{name}' depends on this host and cannot be its parent")));
+            }
+            if seen.insert(h) {
+                stack.extend(edges.get(&h).into_iter().flatten());
+            }
+        }
+    }
+    conn.execute("DELETE FROM host_parents WHERE host_id = ?1", params![host_id])?;
+    for p in parents {
+        conn.execute("INSERT OR IGNORE INTO host_parents (host_id, parent_id) VALUES (?1, ?2)", params![host_id, p])?;
+    }
+    Ok(())
+}
+
+/// Reachability state of every host: UP, DOWN, UNREACHABLE (down behind failed parents) or PENDING.
+/// ICMP checks decide when a host has any; otherwise all of its services do.
+fn host_states(conn: &Connection, parents: &BTreeMap<i64, Vec<i64>>) -> ApiResult<BTreeMap<i64, &'static str>> {
+    let mut services: BTreeMap<i64, (Vec<String>, Vec<String>)> = BTreeMap::new();
+    let mut stmt = conn.prepare("SELECT host_id, check_type, status FROM services WHERE enabled = 1")?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
+        let (h, check, status) = row?;
+        let e = services.entry(h).or_default();
+        if check.starts_with("icmp") {
+            e.0.push(status.clone());
+        }
+        e.1.push(status);
+    }
+    let mut base: BTreeMap<i64, &'static str> = BTreeMap::new();
+    for (h, (ping, all)) in &services {
+        let relevant = if ping.is_empty() { all } else { ping };
+        let state = if relevant.iter().any(|s| s == "OK" || s == "WARNING") {
+            "UP"
+        } else if relevant.iter().any(|s| s == "CRITICAL") {
+            "DOWN"
+        } else {
+            "PENDING"
+        };
+        base.insert(*h, state);
+    }
+    fn resolve(
+        h: i64,
+        base: &BTreeMap<i64, &'static str>,
+        parents: &BTreeMap<i64, Vec<i64>>,
+        memo: &mut BTreeMap<i64, &'static str>,
+        depth: usize,
+    ) -> &'static str {
+        if let Some(s) = memo.get(&h) {
+            return s;
+        }
+        let own = base.get(&h).copied().unwrap_or("PENDING");
+        let mut state = own;
+        if own == "DOWN" && depth < 64 {
+            if let Some(ps) = parents.get(&h).filter(|p| !p.is_empty()) {
+                if ps.iter().all(|&p| matches!(resolve(p, base, parents, memo, depth + 1), "DOWN" | "UNREACHABLE")) {
+                    state = "UNREACHABLE";
+                }
+            }
+        }
+        memo.insert(h, state);
+        state
+    }
+    let mut memo = BTreeMap::new();
+    let ids: Vec<i64> = conn
+        .prepare("SELECT id FROM hosts")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for h in ids {
+        resolve(h, &base, parents, &mut memo, 0);
+    }
+    Ok(memo)
+}
+
 /// Loads hosts (optionally a single one) including aggregated service state and groups.
 fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResult<Vec<Value>> {
     let mut stmt = conn.prepare(
@@ -185,6 +285,29 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
         }
     }
 
+    let mut names: BTreeMap<i64, String> = BTreeMap::new();
+    let mut parents: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut children: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    {
+        let mut stmt = conn.prepare("SELECT id, name FROM hosts")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))? {
+            let (id, name) = row?;
+            names.insert(id, name);
+        }
+        let mut stmt = conn.prepare("SELECT host_id, parent_id FROM host_parents")?;
+        for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+            let (h, p) = row?;
+            parents.entry(h).or_default().push(p);
+            children.entry(p).or_default().push(h);
+        }
+    }
+    let states = host_states(conn, &parents)?;
+    let refs = |ids: Option<&Vec<i64>>| -> Value {
+        let mut list: Vec<(&String, i64)> = ids.into_iter().flatten().filter_map(|i| names.get(i).map(|n| (n, *i))).collect();
+        list.sort_by_key(|(n, _)| n.to_lowercase());
+        json!(list.into_iter().map(|(n, i)| json!({ "id": i, "name": n })).collect::<Vec<_>>())
+    };
+
     Ok(hosts
         .into_iter()
         .map(|(id, mut v)| {
@@ -200,6 +323,9 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
             obj.insert("service_count".into(), json!(total));
             obj.insert("counts".into(), json!(c));
             obj.insert("groups".into(), json!(groups.remove(&id).unwrap_or_default()));
+            obj.insert("host_state".into(), json!(states.get(&id).copied().unwrap_or("PENDING")));
+            obj.insert("parents".into(), refs(parents.get(&id)));
+            obj.insert("children".into(), refs(children.get(&id)));
             v
         })
         .collect())
@@ -234,6 +360,7 @@ pub async fn create_host(
     )?;
     let id = tx.last_insert_rowid();
     set_host_groups(&tx, id, &input.groups)?;
+    set_host_parents(&tx, id, input.parents.as_deref().unwrap_or_default())?;
     tx.commit()?;
     tracing::info!("user '{}' created host '{name}' ({address}, {})", user.username, input.monitoring);
     let host = load_hosts(&conn, Some(id), true)?.pop().ok_or(ApiError::NotFound)?;
@@ -258,6 +385,9 @@ pub async fn update_host(
         return Err(ApiError::NotFound);
     }
     set_host_groups(&tx, id, &input.groups)?;
+    if let Some(parents) = &input.parents {
+        set_host_parents(&tx, id, parents)?;
+    }
     // Re-run checks soon so changes (e.g. a new address) are reflected quickly.
     tx.execute("UPDATE services SET next_check = ?1 WHERE host_id = ?2", params![now(), id])?;
     if input.monitoring == "active" {

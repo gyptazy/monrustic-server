@@ -16,6 +16,7 @@ const state = {
   current: null,      // { fn, params, query }
   filters: { hosts: '', services: '', servicesStatus: '' },
   historyHours: 24,
+  map: { x: 0, y: 0, k: 0, dragging: false },
   metric: null,
   refreshTimer: null,
 };
@@ -93,12 +94,16 @@ const ICON = {
   x: I('<path d="M18 6 6 18M6 6l12 12"/>'),
   check: I('<path d="M20 6 9 17l-5-5"/>'),
   inbox: I('<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1z"/>'),
+  map: I('<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5l-6 5.2M12 11.5l6 5.2"/>'),
+  fit: I('<path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/>'),
+  minus: I('<path d="M5 12h14"/>'),
   copy: I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
 };
 
 /* ---------- small render helpers ---------- */
 
 const badge = (st) => `<span class="badge st-${esc(st)}">${esc(st)}</span>`;
+const hostStateTag = (st) => `<span class="tag hs-${esc(st)}">${esc(st)}</span>`;
 const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`;
 const modeTag = (m) => `<span class="tag mode-${esc(m)}">${m === 'active' ? 'Active' : 'Passive'}</span>`;
 const osType = (id) => state.osTypes.find((o) => o.id === id);
@@ -186,6 +191,7 @@ const NAV = [
   { href: '#/hosts', label: 'Hosts', icon: 'server', match: /^\/hosts/ },
   { href: '#/hostgroups', label: 'Host Groups', icon: 'layers', match: /^\/hostgroups/ },
   { href: '#/services', label: 'Services', icon: 'activity', match: /^\/services/, problems: true },
+  { href: '#/map', label: 'Map', icon: 'map', match: /^\/map/ },
   { section: 'Configuration' },
   { href: '#/plugins', label: 'Check Plugins', icon: 'puzzle', match: /^\/plugins/ },
   { href: '#/users', label: 'Users', icon: 'user', match: /^\/users/, admin: true },
@@ -267,6 +273,7 @@ const ROUTES = [
   [/^\/hostgroups\/(\d+)$/, viewHostGroup],
   [/^\/services$/, viewServices],
   [/^\/services\/(\d+)$/, viewService],
+  [/^\/map$/, viewMap],
   [/^\/plugins$/, viewPlugins],
   [/^\/users$/, viewUsers],
   [/^\/usergroups$/, viewUserGroups],
@@ -413,6 +420,9 @@ const ACTIONS = {
     location.hash = '#/dashboard';
     renderLogin();
   },
+  'map-zoom-in': () => mapZoom(1.25),
+  'map-zoom-out': () => mapZoom(0.8),
+  'map-fit': () => mapFit(),
   'host-add': () => hostForm(null),
   'host-edit': async (el) => hostForm(await api('GET', `/api/hosts/${el.dataset.id}`)),
   'host-delete': (el) => confirmDialog('Delete host', `Delete host <b>${esc(el.dataset.name)}</b> and all of its services?`, async () => {
@@ -603,9 +613,18 @@ async function viewHosts(_p, _q, refresh) {
 }
 
 async function hostForm(host) {
-  const groups = await api('GET', '/api/hostgroups');
-  const h = host || { name: '', address: '', description: '', os_type: '', monitoring: 'passive', enabled: true, groups: [] };
+  const [groups, hosts] = await Promise.all([api('GET', '/api/hostgroups'), api('GET', '/api/hosts')]);
+  const h = host || { name: '', address: '', description: '', os_type: '', monitoring: 'passive', enabled: true, groups: [], parents: [] };
   const inGroup = new Set(h.groups.map((g) => g.id));
+  const isParent = new Set(h.parents.map((p) => p.id));
+  // Hosts that depend on this one cannot become its parents.
+  const below = new Set();
+  if (host) {
+    const kids = new Map(hosts.map((x) => [x.id, x.children.map((c) => c.id)]));
+    const stack = [host.id];
+    while (stack.length) { const id = stack.pop(); if (!below.has(id)) { below.add(id); stack.push(...(kids.get(id) || [])); } }
+  }
+  const candidates = hosts.filter((x) => !below.has(x.id));
   openModal({
     title: host ? `Edit host ${host.name}` : 'Add host',
     submitLabel: host ? 'Save' : 'Create host',
@@ -628,8 +647,14 @@ async function hostForm(host) {
             <div><div class="t">Active</div><div class="d">An agent on the host reports its results to Monrustic. Agent support is coming soon.</div></div></label>
         </div>
       </div>
-      <div class="field"><span class="label">Host groups</span>
-        ${groups.length ? `<div class="check-list">${groups.map((g) => checkbox('groups', esc(g.name), inGroup.has(g.id), g.id)).join('')}</div>` : '<div class="help">No host groups defined yet.</div>'}
+      <div class="form-row">
+        <div class="field"><span class="label">Host groups</span>
+          ${groups.length ? `<div class="check-list">${groups.map((g) => checkbox('groups', esc(g.name), inGroup.has(g.id), g.id)).join('')}</div>` : '<div class="help">No host groups defined yet.</div>'}
+        </div>
+        <div class="field"><span class="label">Parents</span>
+          ${candidates.length ? `<div class="check-list">${candidates.map((x) => checkbox('parents', `${esc(x.name)}<span class="sub">${esc(x.address)}</span>`, isParent.has(x.id), x.id)).join('')}</div>` : '<div class="help">No other hosts yet.</div>'}
+          <div class="help">Hosts this one is reached through (e.g. its router, switch or hypervisor).</div>
+        </div>
       </div>
       ${checkbox('enabled', 'Monitoring enabled', h.enabled)}`,
     onSubmit: async (f) => {
@@ -641,6 +666,7 @@ async function hostForm(host) {
         monitoring: f.monitoring.value,
         enabled: f.enabled.checked,
         groups: checkedIds(f, 'groups'),
+        parents: checkedIds(f, 'parents'),
       };
       const saved = host ? await api('PUT', `/api/hosts/${host.id}`, body) : await api('POST', '/api/hosts', body);
       toast(host ? 'Host saved' : 'Host created', 'ok');
@@ -693,7 +719,7 @@ async function viewHost([id]) {
 
   $('#view').innerHTML = `
     <div class="page-head">
-      <div class="detail-head"><div class="title">${dot(h.status)}${osIcon(h.os_type, 30)}<h1>${esc(h.name)}</h1></div>${modeTag(h.monitoring)}${h.enabled ? '' : '<span class="tag">disabled</span>'}</div>
+      <div class="detail-head"><div class="title">${dot(h.status)}${osIcon(h.os_type, 30)}<h1>${esc(h.name)}</h1></div>${hostStateTag(h.host_state)}${modeTag(h.monitoring)}${h.enabled ? '' : '<span class="tag">disabled</span>'}</div>
       <div class="actions">${canEdit() ? btn('host-edit', 'Edit', 'edit', '', `data-id="${h.id}"`) + btn('host-delete', 'Delete', 'trash', 'btn-danger', `data-id="${h.id}" data-name="${esc(h.name)}"`) : ''}</div>
     </div>
     <div class="grid grid-2">
@@ -703,6 +729,8 @@ async function viewHost([id]) {
           <dt>Operating system</dt><dd>${osType(h.os_type) ? `<span class="os-name">${osIcon(h.os_type, 18)}${esc(osType(h.os_type).name)}</span>` : '<span class="muted">—</span>'}</dd>
           <dt>Description</dt><dd>${esc(h.description) || '<span class="muted">—</span>'}</dd>
           <dt>Groups</dt><dd>${h.groups.map((g) => `<a class="tag" href="#/hostgroups/${g.id}">${esc(g.name)}</a>`).join('') || '<span class="muted">—</span>'}</dd>
+          <dt>Parents</dt><dd>${h.parents.map((p) => `<a class="tag" href="#/hosts/${p.id}">${esc(p.name)}</a>`).join('') || '<span class="muted">—</span>'}</dd>
+          <dt>Children</dt><dd>${h.children.map((c) => `<a class="tag" href="#/hosts/${c.id}">${esc(c.name)}</a>`).join('') || '<span class="muted">—</span>'}</dd>
           <dt>Created</dt><dd>${fmtTime(h.created_at)}</dd>
         </dl>
       </div></div>
@@ -718,6 +746,223 @@ async function viewHost([id]) {
         <div class="actions">${canEdit() ? btn('service-add', 'Add service', 'plus', 'btn-primary btn-sm', `data-host="${h.id}"`) : ''}</div></div>
       ${services.length ? servicesTable(services, false) : emptyState(active ? 'No services yet. Services of active hosts will be executed by the agent.' : 'No services yet - add a check such as ICMPv4 to start monitoring.')}
     </div>`;
+}
+
+/* ======================================================================
+ * Map
+ * ==================================================================== */
+
+const MAP_NODE = { w: 220, h: 66, gx: 36, gy: 96 };
+const HOST_STATES = ['UP', 'DOWN', 'UNREACHABLE', 'PENDING'];
+
+/** Layered layout: parents above their children, hosts without dependencies in a grid below. */
+function mapLayout(hosts) {
+  const byId = new Map(hosts.map((h) => [h.id, h]));
+  const linked = hosts.filter((h) => h.parents.length || h.children.length);
+  const isolated = hosts.filter((h) => !h.parents.length && !h.children.length);
+  // Layer = longest path from a root, so every host sits below all of its parents.
+  const layer = new Map();
+  const depth = (h, seen = new Set()) => {
+    if (layer.has(h.id)) return layer.get(h.id);
+    if (seen.has(h.id)) return 0;
+    seen.add(h.id);
+    const d = h.parents.length ? 1 + Math.max(...h.parents.map((p) => (byId.has(p.id) ? depth(byId.get(p.id), seen) : -1))) : 0;
+    layer.set(h.id, d);
+    return d;
+  };
+  linked.forEach((h) => depth(h));
+  const layers = [];
+  linked.forEach((h) => { (layers[layer.get(h.id)] ||= []).push(h); });
+  layers.forEach((l) => l.sort((a, b) => a.name.localeCompare(b.name)));
+  // Reduce edge crossings: order each layer by the average position of its neighbours.
+  const pos = new Map();
+  const index = () => layers.forEach((l) => l.forEach((h, i) => pos.set(h.id, i - l.length / 2)));
+  index();
+  const bary = (h, rel) => {
+    const xs = h[rel].map((r) => pos.get(r.id)).filter((x) => x !== undefined);
+    return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : pos.get(h.id);
+  };
+  for (let it = 0; it < 6; it++) {
+    const down = it % 2 === 0;
+    const order = down ? layers.slice(1) : layers.slice(0, -1).reverse();
+    order.forEach((l) => {
+      const key = new Map(l.map((h) => [h.id, bary(h, down ? 'parents' : 'children')]));
+      l.sort((a, b) => key.get(a.id) - key.get(b.id));
+    });
+    index();
+  }
+  const { w, h: nh, gx, gy } = MAP_NODE;
+  const nodes = new Map();
+  const width = Math.max(0, ...layers.map((l) => l.length * (w + gx) - gx));
+  layers.forEach((l, li) => {
+    const off = (width - (l.length * (w + gx) - gx)) / 2;
+    l.forEach((h, i) => nodes.set(h.id, { x: off + i * (w + gx), y: li * (nh + gy), host: h }));
+  });
+  let top = layers.length ? layers.length * (nh + gy) : 0;
+  let isoLabel = null;
+  if (isolated.length) {
+    const cols = Math.max(4, Math.floor((width + gx) / (w + gx)));
+    const rowW = Math.min(isolated.length, cols) * (w + gx) - gx;
+    const off = Math.max(0, (width - rowW) / 2);
+    if (layers.length) {
+      isoLabel = { x: off, y: top };
+      top += 30;
+    }
+    isolated.sort((a, b) => a.name.localeCompare(b.name)).forEach((h, i) => {
+      nodes.set(h.id, { x: off + (i % cols) * (w + gx), y: top + Math.floor(i / cols) * (nh + 24), host: h });
+    });
+  }
+  const edges = [];
+  linked.forEach((h) => h.parents.forEach((p) => { if (nodes.has(p.id)) edges.push([p.id, h.id]); }));
+  return { nodes, edges, isoLabel };
+}
+
+/** One-line service health of a host: all OK, or how many are not. */
+function serviceSummary(h) {
+  const c = h.counts || {};
+  const total = h.service_count || 0;
+  const problems = (c.WARNING || 0) + (c.CRITICAL || 0) + (c.UNKNOWN || 0);
+  if (!total) return { text: 'no services', cls: 'PENDING' };
+  if (problems) return { text: `${problems} of ${total} not OK`, cls: h.status };
+  if (c.PENDING === total) return { text: `${total} pending`, cls: 'PENDING' };
+  return { text: `all ${total} OK`, cls: 'OK' };
+}
+
+/** Shortens SVG texts that would overlap the state label or leave the node box. */
+function mapFitText() {
+  const shorten = (el, max) => {
+    if (!el || el.getComputedTextLength() <= max) return;
+    const full = el.textContent;
+    let n = full.length;
+    while (n > 1 && el.getComputedTextLength() > max) el.textContent = `${full.slice(0, --n)}…`;
+  };
+  $$('#map-g .map-node').forEach((node) => {
+    const name = $('.name', node), addr = $('.addr', node), st = $('.state', node);
+    const x = Number(name.getAttribute('x'));
+    shorten(name, MAP_NODE.w - 12 - st.getComputedTextLength() - 10 - x);
+    shorten(addr, MAP_NODE.w - 12 - x);
+  });
+}
+
+function mapSvg(hosts) {
+  const { nodes, edges, isoLabel } = mapLayout(hosts);
+  const { w, h: nh } = MAP_NODE;
+  const edgeSvg = edges.map(([p, c]) => {
+    const a = nodes.get(p), b = nodes.get(c);
+    const x1 = a.x + w / 2, y1 = a.y + nh, x2 = b.x + w / 2, y2 = b.y, my = (y1 + y2) / 2;
+    const broken = ['DOWN', 'UNREACHABLE'].includes(a.host.host_state);
+    return `<path class="map-edge${broken ? ' broken' : ''}" d="M${x1} ${y1} C${x1} ${my} ${x2} ${my} ${x2} ${y2}"/>`;
+  }).join('');
+  const nodeSvg = [...nodes.values()].map(({ x, y, host: h }) => {
+    const sum = serviceSummary(h);
+    const os = osType(h.os_type);
+    const icon = os && os.icon ? `<image href="${esc(os.icon)}" x="16" y="17" width="32" height="32"/>` : '';
+    const tx = icon ? 58 : 18;
+    return `<a href="#/hosts/${h.id}" class="map-node hs-${esc(h.host_state)}${h.enabled ? '' : ' disabled'}" transform="translate(${x} ${y})">
+      <title>${esc(h.name)} (${esc(h.address)}): host ${esc(h.host_state)}, services ${esc(sum.text)}</title>
+      <rect class="box" width="${w}" height="${nh}" rx="10"/>
+      <rect class="bar" width="4" height="${nh - 20}" x="0" y="10" rx="2"/>
+      ${icon}
+      <text class="name" x="${tx}" y="24">${esc(h.name)}</text>
+      <text class="addr" x="${tx}" y="40">${esc(h.address)}</text>
+      <circle class="svc st-${esc(sum.cls)}" cx="${tx + 4}" cy="52.5" r="3.5"/>
+      <text class="svc-text" x="${tx + 13}" y="56">${esc(sum.text)}</text>
+      <text class="state" x="${w - 12}" y="24" text-anchor="end">${esc(h.host_state)}</text>
+    </a>`;
+  }).join('');
+  const label = isoLabel ? `<text class="map-label" x="${isoLabel.x}" y="${isoLabel.y + 12}">Hosts without dependencies</text>` : '';
+  return edgeSvg + label + nodeSvg;
+}
+
+async function viewMap(_p, _q, refresh) {
+  const hosts = await api('GET', '/api/hosts');
+  setCrumbs([['Map']]);
+  const counts = Object.fromEntries(HOST_STATES.map((st) => [st, hosts.filter((h) => h.host_state === st).length]));
+  const legend = HOST_STATES.map((st) => `<span class="legend-item"><span class="legend-dot hs-${st}"></span>${st} · ${counts[st]}</span>`).join('');
+  if (refresh && $('#map-g')) {
+    if (state.map.dragging) return;
+    $('#map-g').innerHTML = mapSvg(hosts);
+    mapFitText();
+    $('#map-legend').innerHTML = legend;
+    return;
+  }
+  $('#view').innerHTML = `
+    ${pageHead('Map', 'Host dependencies, host state and service health')}
+    <div class="card">
+      <div class="card-head"><div class="legend" id="map-legend">${legend}</div>
+        <div class="actions">${iconBtn('map-zoom-out', 'minus', 'Zoom out')}${iconBtn('map-zoom-in', 'plus', 'Zoom in')}${iconBtn('map-fit', 'fit', 'Fit to screen')}</div>
+      </div>
+      ${hosts.length
+        ? `<div class="map-wrap" id="map-wrap"><svg xmlns="http://www.w3.org/2000/svg"><g id="map-g">${mapSvg(hosts)}</g></svg></div>
+           <div class="map-help">Drag to move, scroll to zoom, click a host to open it. Dependencies come from the parents set on each host.</div>`
+        : emptyState('No hosts yet')}
+    </div>`;
+  if (!hosts.length) return;
+  mapFitText();
+  mapInteractions();
+  if (state.map.k) mapApply(); else mapFit();
+}
+
+function mapApply() {
+  const m = state.map;
+  $('#map-g')?.setAttribute('transform', `translate(${m.x} ${m.y}) scale(${m.k})`);
+}
+
+function mapFit() {
+  const g = $('#map-g'), wrap = $('#map-wrap');
+  if (!g || !wrap) return;
+  const bb = g.getBBox();
+  const W = wrap.clientWidth, H = wrap.clientHeight, pad = 30;
+  const k = Math.min(1.2, (W - 2 * pad) / Math.max(bb.width, 1), (H - 2 * pad) / Math.max(bb.height, 1));
+  Object.assign(state.map, { k, x: (W - bb.width * k) / 2 - bb.x * k, y: (H - bb.height * k) / 2 - bb.y * k });
+  mapApply();
+}
+
+function mapZoom(factor, cx, cy) {
+  const m = state.map, wrap = $('#map-wrap');
+  if (!wrap) return;
+  if (cx === undefined) { cx = wrap.clientWidth / 2; cy = wrap.clientHeight / 2; }
+  const k = Math.min(3, Math.max(0.15, m.k * factor));
+  m.x = cx - ((cx - m.x) * k) / m.k;
+  m.y = cy - ((cy - m.y) * k) / m.k;
+  m.k = k;
+  mapApply();
+}
+
+function mapInteractions() {
+  const wrap = $('#map-wrap'), m = state.map;
+  let start = null;
+  wrap.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    mapZoom(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+  }, { passive: false });
+  wrap.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) start = { px: e.clientX, py: e.clientY, x: m.x, y: m.y, moved: false };
+  });
+  wrap.addEventListener('pointermove', (e) => {
+    if (!start) return;
+    const dx = e.clientX - start.px, dy = e.clientY - start.py;
+    if (!start.moved && Math.hypot(dx, dy) < 4) return;
+    if (!start.moved) {
+      start.moved = true;
+      m.dragging = true;
+      wrap.setPointerCapture(e.pointerId);
+      wrap.classList.add('dragging');
+    }
+    m.x = start.x + dx;
+    m.y = start.y + dy;
+    mapApply();
+  });
+  const end = () => {
+    // Swallow the click that ends a drag so it does not open a host.
+    if (start && start.moved) wrap.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); }, { capture: true, once: true });
+    start = null;
+    m.dragging = false;
+    wrap.classList.remove('dragging');
+  };
+  wrap.addEventListener('pointerup', end);
+  wrap.addEventListener('pointercancel', end);
 }
 
 /* ======================================================================
