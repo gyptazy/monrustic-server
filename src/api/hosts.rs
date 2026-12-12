@@ -71,6 +71,10 @@ const OS_TYPES: &[(&str, &str, &str, &str)] = &[
     ("dragonflybsd", "DragonflyBSD", "DF", "#5a8fc8"),
     ("truenas", "TrueNAS", "TN", "#0095d5"),
     ("netapp", "NetApp", "NA", "#0067c5"),
+    // Generic device types.
+    ("router", "Router", "Rt", "#4c8df6"),
+    ("switch", "Switch", "Sw", "#22b8cf"),
+    ("storage", "Storage", "St", "#f59e0b"),
 ];
 
 pub async fn os_types(_user: CurrentUser) -> Json<Value> {

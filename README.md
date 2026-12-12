@@ -12,7 +12,7 @@ server: the check scheduler, the REST API and the embedded web interface.
 * Host dependencies (parents) and a **Map** of them showing each host's state and service health.
   A host is UP or DOWN based on its ICMP checks (or all of its services when it has none), and
   UNREACHABLE when it is down and all of its parents are down or unreachable
-* Optional operating system per host (Linux distributions, BSDs, Windows, hypervisors, storage appliances), shown with its logo (see [`web/os/SOURCES.md`](web/os/SOURCES.md))
+* Optional operating system per host (Linux distributions, BSDs, Windows, hypervisors, storage appliances and generic routers, switches and storage), shown with its logo (see [`web/os/SOURCES.md`](web/os/SOURCES.md))
 * Two monitoring modes per host:
   * **Passive**: the server polls the host with check plugins
   * **Active**: an agent on the host reports results (the agent is not implemented yet;
