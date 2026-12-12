@@ -97,7 +97,8 @@ jobs:
           if [ "${{ matrix.kind }}" = deb ]; then
             apt-get update -q && apt-get install -y -q curl ./dist/*.deb
           else
-            dnf install -y ./dist/*.rpm
+            # util-linux: runuser (missing in the AlmaLinux 10 image)
+            dnf install -y util-linux ./dist/*.rpm
           fi
       - name: Check
         run: |
