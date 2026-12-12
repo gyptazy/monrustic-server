@@ -12,6 +12,7 @@ pub mod dnszone;
 pub mod icmp;
 pub mod mail;
 pub mod ntp;
+pub mod pbs;
 pub mod proxmox;
 pub mod script;
 pub mod ssh;
@@ -415,6 +416,7 @@ impl Registry {
             Arc::new(ssh::Ssh),
             Arc::new(dnszone::DnsZone),
             Arc::new(proxmox::ProxmoxVe),
+            Arc::new(pbs::ProxmoxBackup),
         ];
         for p in builtins {
             plugins.insert(p.info().id, p);

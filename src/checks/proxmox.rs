@@ -1,4 +1,5 @@
 //! Proxmox VE check via the REST API: quorum, node availability and HA maintenance mode.
+//! Also holds the API client shared with the Proxmox Backup Server check.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -12,9 +13,6 @@ use super::{clean_address, resolve, CheckContext, CheckPlugin, CheckResult, Para
 
 pub struct ProxmoxVe;
 
-/// Authentication header for API requests.
-struct Auth(&'static str, String);
-
 #[async_trait]
 impl CheckPlugin for ProxmoxVe {
     fn info(&self) -> PluginInfo {
@@ -23,30 +21,104 @@ impl CheckPlugin for ProxmoxVe {
             name: "Proxmox VE".into(),
             description: "Connects to the Proxmox VE API and checks cluster quorum, that all nodes are online and that the node is not in HA maintenance mode. Needs Sys.Audit on / (e.g. the PVEAuditor role).".into(),
             kind: "builtin",
-            params: vec![
-                ParamSpec::number("port", "Port", 8006.0, ""),
-                ParamSpec::string("token_id", "API token ID", "", "e.g. monitoring@pve!monrustic. Preferred over username/password."),
-                ParamSpec::password("token_secret", "API token secret", ""),
-                ParamSpec::string("username", "Username", "", "Alternative to an API token, e.g. monitoring@pve."),
-                ParamSpec::password("password", "Password", ""),
-                ParamSpec::string("node", "Node name", "", "Proxmox node to check for maintenance mode. Empty: the node answering the API (this host)."),
-                ParamSpec::boolean("verify_tls", "Verify TLS certificate", false, "Proxmox uses self-signed certificates by default."),
-                ParamSpec::number("expected_nodes", "Expected nodes", 0.0, "CRITICAL when the cluster has fewer nodes. 0 disables."),
-                ParamSpec::select("offline_state", "Offline node state", &["critical", "warning"], "critical", "State when a node is offline."),
-                ParamSpec::ip_version(),
-                ParamSpec::number("warn_ms", "Warning response (ms)", 2000.0, "0 disables."),
-                ParamSpec::number("crit_ms", "Critical response (ms)", 8000.0, "0 disables."),
-            ],
+            params: [
+                api_params(Product::Pve),
+                vec![
+                    ParamSpec::string("node", "Node name", "", "Proxmox node to check for maintenance mode. Empty: the node answering the API (this host)."),
+                    ParamSpec::number("expected_nodes", "Expected nodes", 0.0, "CRITICAL when the cluster has fewer nodes. 0 disables."),
+                    ParamSpec::select("offline_state", "Offline node state", &["critical", "warning"], "critical", "State when a node is offline."),
+                    ParamSpec::ip_version(),
+                    ParamSpec::number("warn_ms", "Warning response (ms)", 2000.0, "0 disables."),
+                    ParamSpec::number("crit_ms", "Critical response (ms)", 8000.0, "0 disables."),
+                ],
+            ]
+            .concat(),
         }
     }
 
     async fn run(&self, ctx: &CheckContext<'_>) -> CheckResult {
-        let ip = match resolve(ctx.address, ctx.ip_pref()).await {
-            Ok(ip) => ip,
-            Err(e) => return CheckResult::unknown(e),
+        let started = Instant::now();
+        let api = match Api::connect(ctx, Product::Pve).await {
+            Ok(api) => api,
+            Err(r) => return r,
         };
-        let port = match ctx.num("port").unwrap_or(8006.0) as u16 {
-            0 => 8006,
+        let (cluster, ha) = tokio::join!(api.get("/cluster/status"), api.get("/cluster/ha/status/current"));
+        let cluster = match cluster {
+            Ok(v) => v,
+            Err(r) => return r,
+        };
+        let ms = started.elapsed().as_secs_f64() * 1000.0;
+        evaluate(ctx, &cluster, ha.as_ref().ok(), ms)
+    }
+}
+
+/// The Proxmox products share their API style but differ in port and auth details.
+#[derive(Clone, Copy)]
+pub enum Product {
+    Pve,
+    Pbs,
+}
+
+impl Product {
+    fn default_port(self) -> u16 {
+        match self {
+            Product::Pve => 8006,
+            Product::Pbs => 8007,
+        }
+    }
+
+    fn token_header(self, id: &str, secret: &str) -> String {
+        match self {
+            Product::Pve => format!("PVEAPIToken={id}={secret}"),
+            Product::Pbs => format!("PBSAPIToken={id}:{secret}"),
+        }
+    }
+
+    fn cookie(self) -> &'static str {
+        match self {
+            Product::Pve => "PVEAuthCookie",
+            Product::Pbs => "PBSAuthCookie",
+        }
+    }
+
+    fn privilege_hint(self) -> &'static str {
+        match self {
+            Product::Pve => "the user/token needs Sys.Audit on /",
+            Product::Pbs => "the user/token needs the Audit role on /",
+        }
+    }
+}
+
+/// Connection parameters shared by the Proxmox checks.
+pub fn api_params(product: Product) -> Vec<ParamSpec> {
+    let (token_example, user_example) = match product {
+        Product::Pve => ("e.g. monitoring@pve!monrustic", "e.g. monitoring@pve"),
+        Product::Pbs => ("e.g. monitoring@pbs!monrustic", "e.g. monitoring@pbs"),
+    };
+    vec![
+        ParamSpec::number("port", "Port", product.default_port() as f64, ""),
+        ParamSpec::string("token_id", "API token ID", "", &format!("{token_example}. Preferred over username/password.")),
+        ParamSpec::password("token_secret", "API token secret", ""),
+        ParamSpec::string("username", "Username", "", &format!("Alternative to an API token, {user_example}.")),
+        ParamSpec::password("password", "Password", ""),
+        ParamSpec::boolean("verify_tls", "Verify TLS certificate", false, "Proxmox uses self-signed certificates by default."),
+    ]
+}
+
+/// An authenticated Proxmox API client.
+pub struct Api {
+    client: reqwest::Client,
+    base: String,
+    auth: (&'static str, String),
+    product: Product,
+}
+
+impl Api {
+    /// Builds the client and authenticates with an API token or username/password.
+    pub async fn connect(ctx: &CheckContext<'_>, product: Product) -> Result<Api, CheckResult> {
+        let ip = resolve(ctx.address, ctx.ip_pref()).await.map_err(CheckResult::unknown)?;
+        let port = match ctx.num("port").unwrap_or(0.0) as u16 {
+            0 => product.default_port(),
             p => p,
         };
         let address = clean_address(ctx.address);
@@ -63,16 +135,12 @@ impl CheckPlugin for ProxmoxVe {
         if address.parse::<IpAddr>().is_err() {
             builder = builder.resolve(address, SocketAddr::new(ip, port));
         }
-        let client = match builder.build() {
-            Ok(c) => c,
-            Err(e) => return CheckResult::unknown(format!("building HTTP client: {e}")),
-        };
+        let client = builder.build().map_err(|e| CheckResult::unknown(format!("building HTTP client: {e}")))?;
 
-        let started = Instant::now();
         let token_id = ctx.str("token_id");
         let username = ctx.str("username");
         let auth = if !token_id.is_empty() {
-            Auth("Authorization", format!("PVEAPIToken={token_id}={}", ctx.str("token_secret")))
+            ("Authorization", product.token_header(&token_id, &ctx.str("token_secret")))
         } else if !username.is_empty() {
             let login = client
                 .post(format!("{base}/access/ticket"))
@@ -84,50 +152,53 @@ impl CheckPlugin for ProxmoxVe {
                     Some(v) => v["data"]["ticket"].as_str().map(str::to_string),
                     None => None,
                 },
-                Ok(r) => return CheckResult::critical(format!("{base}: login as '{username}' failed: HTTP {}", r.status())),
-                Err(e) => return CheckResult::critical(format!("{base}: {}", error_chain(&e))),
+                Ok(r) => return Err(CheckResult::critical(format!("{base}: login as '{username}' failed: HTTP {}", r.status()))),
+                Err(e) => return Err(CheckResult::critical(format!("{base}: {}", error_chain(&e)))),
             };
             let Some(ticket) = ticket else {
-                return CheckResult::critical(format!("{base}: login as '{username}' failed (no ticket returned)"));
+                return Err(CheckResult::critical(format!("{base}: login as '{username}' failed (no ticket returned)")));
             };
-            Auth("Cookie", format!("PVEAuthCookie={ticket}"))
+            ("Cookie", format!("{}={ticket}", product.cookie()))
         } else {
-            return CheckResult::unknown("configure an API token or username/password");
+            return Err(CheckResult::unknown("configure an API token or username/password"));
         };
+        Ok(Api { client, base, auth, product })
+    }
 
-        let (cluster, ha) = tokio::join!(
-            get(&client, &auth, &base, "/cluster/status"),
-            get(&client, &auth, &base, "/cluster/ha/status/current"),
-        );
-        let cluster = match cluster {
-            Ok(v) => v,
-            Err(r) => return r,
-        };
-        let ms = started.elapsed().as_secs_f64() * 1000.0;
-        evaluate(ctx, &cluster, ha.as_ref().ok(), ms)
+    /// GETs an API path and returns the parsed JSON body, or the failed check result.
+    pub async fn get(&self, path: &str) -> Result<Value, CheckResult> {
+        let base = &self.base;
+        let resp = self
+            .client
+            .get(format!("{base}{path}"))
+            .header(self.auth.0, &self.auth.1)
+            .send()
+            .await
+            .map_err(|e| CheckResult::critical(format!("{base}: {}", error_chain(&e))))?;
+        let code = resp.status();
+        if code.as_u16() == 401 {
+            return Err(CheckResult::critical(format!("{base}: authentication failed (HTTP 401)")));
+        }
+        if code.as_u16() == 403 {
+            return Err(CheckResult::critical(format!("{base}: permission denied - {}", self.product.privilege_hint())));
+        }
+        if !code.is_success() {
+            let path = path.split('?').next().unwrap_or(path);
+            return Err(CheckResult::critical(format!("{base}{path}: HTTP {code}")));
+        }
+        let body = resp.bytes().await.map_err(|e| CheckResult::unknown(format!("reading {path}: {e}")))?;
+        serde_json::from_slice(&body).map_err(|e| CheckResult::unknown(format!("invalid API response from {path}: {e}")))
     }
 }
 
-/// GETs an API path and returns the parsed JSON body, or the failed check result.
-async fn get(client: &reqwest::Client, auth: &Auth, base: &str, path: &str) -> Result<Value, CheckResult> {
-    let resp = client
-        .get(format!("{base}{path}"))
-        .header(auth.0, &auth.1)
-        .send()
-        .await
-        .map_err(|e| CheckResult::critical(format!("{base}: {}", error_chain(&e))))?;
-    let code = resp.status();
-    if code.as_u16() == 401 {
-        return Err(CheckResult::critical(format!("{base}: authentication failed (HTTP 401)")));
-    }
-    if code.as_u16() == 403 {
-        return Err(CheckResult::critical(format!("{base}: permission denied - the user/token needs Sys.Audit on /")));
-    }
-    if !code.is_success() {
-        return Err(CheckResult::critical(format!("{base}{path}: HTTP {code}")));
-    }
-    let body = resp.bytes().await.map_err(|e| CheckResult::unknown(format!("reading {path}: {e}")))?;
-    serde_json::from_slice(&body).map_err(|e| CheckResult::unknown(format!("invalid API response from {path}: {e}")))
+/// Percent-encodes a single URL path segment.
+pub fn encode_segment(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 fn error_chain(e: &dyn std::error::Error) -> String {
@@ -142,7 +213,7 @@ fn error_chain(e: &dyn std::error::Error) -> String {
 }
 
 /// Proxmox returns flags either as 0/1 or as booleans.
-fn flag(v: &Value) -> bool {
+pub fn flag(v: &Value) -> bool {
     v.as_i64() == Some(1) || v.as_bool() == Some(true) || v.as_str() == Some("1")
 }
 
