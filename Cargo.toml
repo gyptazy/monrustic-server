@@ -43,6 +43,72 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 webpki-roots = "1"
 x509-parser = "0.16"
 
+# Packages: `cargo deb` (Debian, Ubuntu) and `cargo generate-rpm` (RHEL, Rocky, Alma, Fedora, SUSE).
+# Built by .github/workflows/build.yml; binaries are linked against glibc 2.28.
+[package.metadata.deb]
+maintainer = "Florian Paul Azim Hoberg (@gyptazy) <gyptazy@gyptazy.com>"
+copyright = "Florian Paul Azim Hoberg"
+section = "net"
+priority = "optional"
+depends = "libc6 (>= 2.28), passwd"
+extended-description = """\
+Monitoring server with web interface: passive checks (ICMP, DNS, NTP, HTTP, TLS, mail, \
+databases, SSH, Proxmox, script plugins), Monrustic agents for active monitoring, \
+alerting by email and webhooks, LDAP / Active Directory and OpenID Connect sign-in."""
+maintainer-scripts = "packaging/debian/"
+assets = [
+    ["target/release/monrustic-server", "usr/bin/", "755"],
+    ["packaging/monrustic.yaml", "etc/monrustic/monrustic.yaml", "640"],
+    ["plugins/tcp_port.yaml", "etc/monrustic/plugins/", "644"],
+    ["plugins/check_tcp.sh", "etc/monrustic/plugins/", "755"],
+    ["packaging/monrustic-server.service", "usr/lib/systemd/system/", "644"],
+    ["README.md", "usr/share/doc/monrustic-server/", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Monrustic monitoring server with web interface"
+auto-req = "no"
+assets = [
+    { source = "target/release/monrustic-server", dest = "/usr/bin/monrustic-server", mode = "755" },
+    { source = "packaging/monrustic.yaml", dest = "/etc/monrustic/monrustic.yaml", mode = "640", config = "noreplace" },
+    { source = "plugins/tcp_port.yaml", dest = "/etc/monrustic/plugins/tcp_port.yaml", mode = "644", config = "noreplace" },
+    { source = "plugins/check_tcp.sh", dest = "/etc/monrustic/plugins/check_tcp.sh", mode = "755", config = "noreplace" },
+    { source = "packaging/monrustic-server.service", dest = "/usr/lib/systemd/system/monrustic-server.service", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/monrustic-server/README.md", mode = "644", doc = true },
+]
+pre_install_script = """
+getent passwd monrustic >/dev/null || \
+    useradd --system --user-group --home-dir /var/lib/monrustic-server --no-create-home \
+        --shell /usr/sbin/nologin --comment "Monrustic server" monrustic
+"""
+post_install_script = """
+install -d -o monrustic -g monrustic -m 0750 /var/lib/monrustic-server
+chown root:monrustic /etc/monrustic/monrustic.yaml
+chmod 0640 /etc/monrustic/monrustic.yaml
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    if [ "$1" -ge 2 ]; then
+        systemctl try-restart monrustic-server.service || true
+    else
+        echo "Monrustic server installed. Start it with: systemctl enable --now monrustic-server"
+    fi
+fi
+"""
+pre_uninstall_script = """
+if [ "$1" -eq 0 ] && [ -d /run/systemd/system ]; then
+    systemctl disable --now monrustic-server.service >/dev/null 2>&1 || true
+fi
+"""
+post_uninstall_script = """
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+"""
+
+[package.metadata.generate-rpm.requires]
+glibc = ">= 2.28"
+shadow-utils = "*"
+
 [profile.release]
 lto = "thin"
 strip = true

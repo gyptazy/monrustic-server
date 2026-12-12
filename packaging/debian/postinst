@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    if ! getent passwd monrustic >/dev/null; then
+        useradd --system --user-group --home-dir /var/lib/monrustic-server --no-create-home \
+            --shell /usr/sbin/nologin --comment "Monrustic server" monrustic
+    fi
+    install -d -o monrustic -g monrustic -m 0750 /var/lib/monrustic-server
+    chown root:monrustic /etc/monrustic/monrustic.yaml
+    chmod 0640 /etc/monrustic/monrustic.yaml
+
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+        if [ -n "$2" ]; then
+            systemctl try-restart monrustic-server.service || true
+        else
+            systemctl enable --now monrustic-server.service || true
+            echo "Monrustic server started: http://<this host>:8080 (login admin / password, change it at once)."
+        fi
+    fi
+fi
+
+exit 0

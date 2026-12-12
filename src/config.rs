@@ -3,7 +3,7 @@ use std::{net::SocketAddr, path::PathBuf};
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub server: ServerConfig,
@@ -80,20 +80,6 @@ pub struct PluginConfig {
 #[serde(default)]
 pub struct LoggingConfig {
     pub level: String,
-}
-
-impl Default for Config {
-    fn default() -> Self {
-        Self {
-            server: ServerConfig::default(),
-            database: DatabaseConfig::default(),
-            scheduler: SchedulerConfig::default(),
-            plugins: PluginConfig::default(),
-            logging: LoggingConfig::default(),
-            alerting: AlertingConfig::default(),
-            agents: AgentsConfig::default(),
-        }
-    }
 }
 
 impl Default for ServerConfig {

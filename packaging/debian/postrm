@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+if [ "$1" = "purge" ]; then
+    # Purging removes the database with all hosts, users and history.
+    rm -rf /var/lib/monrustic-server
+    if getent passwd monrustic >/dev/null; then
+        userdel monrustic || true
+    fi
+fi
+
+exit 0
