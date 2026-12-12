@@ -40,6 +40,7 @@ server: the check scheduler, the REST API and the embedded web interface.
 
 * Script plugins: custom passive checks without recompiling (see below)
 * Check history with charts, status timeline and dashboard
+* Settings page with an update check against the GitHub releases and project information
 
 ## Building
 
@@ -122,6 +123,7 @@ All endpoints live under `/api` and use the session cookie set by `POST /api/log
 | `/api/services`, `/api/services/{id}`, `/api/services/{id}/check`, `/api/services/{id}/history` | services |
 | `/api/check-types`, `/api/check-types/reload` | check plugins |
 | `/api/users`, `/api/users/{id}`, `/api/usergroups`, `/api/usergroups/{id}` | user management (admin) |
+| `/api/about`, `/api/update-check` | version, project information, check for a newer GitHub release |
 | `/api/health` | unauthenticated health check |
 
 ## License

@@ -1,6 +1,7 @@
 mod hosts;
 mod services;
 mod session;
+mod settings;
 mod users;
 
 use axum::{
@@ -108,6 +109,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/me", get(session::me))
         .route("/api/me/password", post(session::change_password))
         .route("/api/summary", get(session::summary))
+        .route("/api/about", get(settings::about))
+        .route("/api/update-check", get(settings::update_check))
         .route("/api/check-types", get(services::check_types))
         .route("/api/check-types/reload", post(services::reload_plugins))
         .route("/api/os-types", get(hosts::os_types))

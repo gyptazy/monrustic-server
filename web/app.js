@@ -97,6 +97,8 @@ const ICON = {
   map: I('<circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5v4M12 11.5l-6 5.2M12 11.5l6 5.2"/>'),
   fit: I('<path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/>'),
   minus: I('<path d="M5 12h14"/>'),
+  settings: I('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
+  external: I('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
   copy: I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
 };
 
@@ -196,6 +198,7 @@ const NAV = [
   { href: '#/plugins', label: 'Check Plugins', icon: 'puzzle', match: /^\/plugins/ },
   { href: '#/users', label: 'Users', icon: 'user', match: /^\/users/, admin: true },
   { href: '#/usergroups', label: 'User Groups', icon: 'users', match: /^\/usergroups/, admin: true },
+  { href: '#/settings', label: 'Settings', icon: 'settings', match: /^\/settings/ },
 ];
 
 function renderShell() {
@@ -278,6 +281,7 @@ const ROUTES = [
   [/^\/users$/, viewUsers],
   [/^\/usergroups$/, viewUserGroups],
   [/^\/account$/, viewAccount],
+  [/^\/settings$/, viewSettings],
 ];
 
 function parseHash() {
@@ -423,6 +427,15 @@ const ACTIONS = {
   'map-zoom-in': () => mapZoom(1.25),
   'map-zoom-out': () => mapZoom(0.8),
   'map-fit': () => mapFit(),
+  'update-check': async (el) => {
+    el.disabled = true;
+    try {
+      state.update = await api('GET', '/api/update-check?force=true');
+      $('#update-box').innerHTML = updateBox(state.update);
+    } finally {
+      el.disabled = false;
+    }
+  },
   'host-add': () => hostForm(null),
   'host-edit': async (el) => hostForm(await api('GET', `/api/hosts/${el.dataset.id}`)),
   'host-delete': (el) => confirmDialog('Delete host', `Delete host <b>${esc(el.dataset.name)}</b> and all of its services?`, async () => {
@@ -963,6 +976,62 @@ function mapInteractions() {
   };
   wrap.addEventListener('pointerup', end);
   wrap.addEventListener('pointercancel', end);
+}
+
+/* ======================================================================
+ * Settings
+ * ==================================================================== */
+
+const extLink = (url, label = url) => `<a class="ext-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${ICON.external}</a>`;
+
+function updateBox(u) {
+  let status;
+  if (!u) status = '<span class="muted">Checking…</span>';
+  else if (u.error) status = `<div class="update-state unknown">${ICON.alert}<div><b>Update status unknown</b><div class="muted">${esc(u.error)}</div></div></div>`;
+  else if (u.update_available) status = `<div class="update-state available">${ICON.alert}<div><b>Version ${esc(u.latest)} is available</b><div class="muted">You are running ${esc(u.current)}. ${extLink(u.url, 'Release notes')}</div></div></div>`;
+  else status = `<div class="update-state current">${ICON.check}<div><b>Monrustic is up to date</b><div class="muted">${esc(u.current)} is the latest release.</div></div></div>`;
+  return `
+    <dl class="kv">
+      <dt>Installed version</dt><dd class="mono">${esc(state.me.version)}</dd>
+      <dt>Latest release</dt><dd class="mono">${u && u.latest ? esc(u.latest) : '<span class="muted">—</span>'}${u && u.published_at ? ` <span class="muted small">(${fmtTime(Date.parse(u.published_at) / 1000)})</span>` : ''}</dd>
+      <dt>Last checked</dt><dd>${u ? fmtTime(u.checked_at) : '<span class="muted">—</span>'}</dd>
+    </dl>
+    <div class="section-gap">${status}</div>`;
+}
+
+async function viewSettings(_p, _q, refresh) {
+  if (refresh) return;
+  setCrumbs([['Settings']]);
+  const about = await api('GET', '/api/about');
+  $('#view').innerHTML = `
+    ${pageHead('Settings', 'Updates and information about Monrustic')}
+    <div class="grid grid-2">
+      <div class="card">
+        <div class="card-head"><h2>Update</h2><div class="actions">${btn('update-check', 'Check now', 'refresh', 'btn-sm')}</div></div>
+        <div class="card-body"><div id="update-box">${updateBox(state.update)}</div>
+          <div class="help section-gap">Releases: ${extLink(about.releases)}</div></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>About &amp; Authors</h2></div>
+        <div class="card-body">
+          <div class="about-head"><img src="/assets/logo.svg" alt="" width="44" height="44">
+            <div><div class="about-name">Mon<span>rustic</span> <span class="tag mono">v${esc(about.version)}</span></div><div class="muted">${esc(about.description)}</div></div></div>
+          <dl class="kv section-gap">
+            <dt>Author</dt><dd>${esc(about.author.name)} (${esc(about.author.handle)})<br><a href="mailto:${esc(about.author.email)}">${esc(about.author.email)}</a></dd>
+            <dt>Website</dt><dd>${extLink(about.website)}</dd>
+            <dt>Source</dt><dd>${extLink(about.source)}</dd>
+            <dt>License</dt><dd>${esc(about.license_name)} (${esc(about.license)})<br>${extLink(about.license_url, 'Read the license')}</dd>
+          </dl>
+          <div class="help section-gap">Monrustic is free software: you can redistribute and modify it under the terms of the GNU Affero
+          General Public License version 3. If you run a modified version as a network service, you must offer its source code
+          to the users of that service. It comes without any warranty.</div>
+        </div>
+      </div>
+    </div>`;
+  if (!state.update) {
+    try { state.update = await api('GET', '/api/update-check'); } catch (e) { state.update = { error: e.message, current: state.me.version }; }
+    if ($('#update-box')) $('#update-box').innerHTML = updateBox(state.update);
+  }
 }
 
 /* ======================================================================

@@ -354,3 +354,16 @@ textarea.input { height: auto; min-height: 70px; padding: 8px 11px; resize: vert
 .map-node.hs-UNREACHABLE .bar, .map-node.hs-UNREACHABLE .state { fill: var(--unknown); }
 .map-node.hs-UNREACHABLE .box { stroke: rgba(179, 140, 246, 0.55); stroke-dasharray: 5 4; }
 .map-node.disabled { opacity: 0.45; }
+
+/* ---------- Settings ---------- */
+.update-state { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius-sm); border: 1px solid var(--border-2); background: var(--panel-2); }
+.update-state svg { width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.update-state.current { border-color: rgba(60, 207, 122, 0.35); }
+.update-state.current svg { color: var(--ok); }
+.update-state.available { border-color: var(--orange-line); background: var(--orange-dim); }
+.update-state.available svg { color: var(--orange); }
+.update-state.unknown svg { color: var(--muted); }
+.ext-link svg { width: 13px; height: 13px; vertical-align: -2px; }
+.about-head { display: flex; gap: 14px; align-items: center; }
+.about-name { font-size: 20px; font-weight: 800; }
+.about-name span:first-child { color: var(--orange); }
