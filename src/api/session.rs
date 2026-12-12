@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use super::{severity, ApiError, ApiResult};
 use crate::{
     auth::{self, CurrentUser, DEFAULT_ADMIN_PASSWORD, SESSION_COOKIE},
+    realms::{self, Realm, RealmKind},
     AppState,
 };
 
@@ -20,9 +21,12 @@ use crate::{
 pub struct LoginRequest {
     username: String,
     password: String,
+    /// "local" (default) or the ID of an LDAP realm.
+    #[serde(default)]
+    realm: String,
 }
 
-fn session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
+pub(super) fn session_cookie(state: &AppState, value: &str, max_age: i64) -> HeaderValue {
     let secure = if state.config.server.secure_cookies { "; Secure" } else { "" };
     HeaderValue::from_str(&format!(
         "{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
@@ -36,30 +40,63 @@ fn uses_default_password(state: &AppState, user_id: i64) -> ApiResult<bool> {
     Ok(auth::verify_password(DEFAULT_ADMIN_PASSWORD, &hash))
 }
 
-pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>) -> ApiResult<impl IntoResponse> {
-    let row = state
-        .db
-        .conn()
-        .query_row(
-            "SELECT id, password_hash FROM users WHERE username = ?1 AND enabled = 1",
-            params![req.username.trim()],
-            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    let user_id = match row {
-        Some((id, hash)) if auth::verify_password(&req.password, &hash) => id,
-        _ => {
-            tracing::warn!("failed login for user '{}'", req.username.trim());
-            // Slow down brute force attempts a little.
-            tokio::time::sleep(Duration::from_millis(750)).await;
-            return Err(ApiError::BadRequest("invalid username or password".into()));
-        }
-    };
+/// Creates a session for the user and returns the cookie header.
+pub(super) fn start_session(state: &AppState, user_id: i64) -> ApiResult<HeaderMap> {
     let lifetime = state.config.server.session_lifetime_hours.max(1);
     let token = auth::create_session(&state.db, user_id, lifetime)?;
     let mut headers = HeaderMap::new();
-    headers.insert(header::SET_COOKIE, session_cookie(&state, &token, lifetime * 3600));
-    tracing::info!("user '{}' logged in", req.username.trim());
+    headers.insert(header::SET_COOKIE, session_cookie(state, &token, lifetime * 3600));
+    Ok(headers)
+}
+
+async fn login_failed(username: &str, realm: &str, reason: &str) -> ApiError {
+    tracing::warn!("failed login for user '{username}' (realm {realm}): {reason}");
+    // Slow down brute force attempts a little.
+    tokio::time::sleep(Duration::from_millis(750)).await;
+    ApiError::BadRequest("invalid username or password".into())
+}
+
+pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>) -> ApiResult<impl IntoResponse> {
+    let username = req.username.trim();
+    let realm_id = match req.realm.trim() {
+        "" => "local",
+        r => r,
+    };
+    let user_id = if realm_id == "local" {
+        let row = state
+            .db
+            .conn()
+            .query_row(
+                "SELECT id, password_hash FROM users WHERE username = ?1 AND enabled = 1 AND realm = 'local'",
+                params![username],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?;
+        match row {
+            Some((id, hash)) if auth::verify_password(&req.password, &hash) => id,
+            _ => return Err(login_failed(username, realm_id, "wrong credentials").await),
+        }
+    } else {
+        let realm = realms::get(&state.db, realm_id)?.filter(|r| r.enabled);
+        let Some(realm @ Realm { kind: RealmKind::Ldap(config), .. }) = realm.as_ref() else {
+            return Err(ApiError::BadRequest("unknown sign-in realm".into()));
+        };
+        let ext = match realms::ldap_authenticate(config, username, Some(&req.password)).await {
+            Ok(found) => found.user,
+            Err(e) => {
+                let msg = format!("{e:#}");
+                // Connection problems are worth showing; wrong credentials are not detailed.
+                if msg.contains("invalid username or password") {
+                    return Err(login_failed(username, realm_id, &msg).await);
+                }
+                tracing::error!("LDAP realm '{realm_id}': {msg}");
+                return Err(ApiError::BadRequest(format!("the directory of '{}' is not available right now", realm.name)));
+            }
+        };
+        realms::provision(&state.db, realm, &ext).map_err(|e| ApiError::BadRequest(e.to_string()))?
+    };
+    let headers = start_session(&state, user_id)?;
+    tracing::info!("user '{username}' logged in (realm {realm_id})");
     Ok((headers, Json(json!({ "ok": true }))))
 }
 
@@ -72,10 +109,10 @@ pub async fn logout(State(state): State<AppState>, user: CurrentUser) -> ApiResu
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> ApiResult<Json<Value>> {
     let default_pw = uses_default_password(&state, user.id)?;
-    let (email, uploaded_at): (String, Option<i64>) = state.db.conn().query_row(
-        "SELECT u.email, a.updated_at FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id WHERE u.id = ?1",
+    let (email, uploaded_at, realm): (String, Option<i64>, String) = state.db.conn().query_row(
+        "SELECT u.email, a.updated_at, u.realm FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id WHERE u.id = ?1",
         params![user.id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     let avatar_url = super::avatars::avatar_url(&state, user.id, &email, uploaded_at);
     let avatar_source = if uploaded_at.is_some() { "upload" } else if avatar_url.is_some() { "gravatar" } else { "none" };
@@ -84,6 +121,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> ApiResult<J
         "username": user.username,
         "display_name": user.display_name,
         "email": email,
+        "realm": realm,
         "avatar_url": avatar_url,
         "avatar_source": avatar_source,
         "gravatar_enabled": state.settings.get().gravatar_enabled,
@@ -106,8 +144,14 @@ pub async fn change_password(
     Json(req): Json<PasswordChange>,
 ) -> ApiResult<Json<Value>> {
     user.require_session()?;
-    let hash: String =
-        state.db.conn().query_row("SELECT password_hash FROM users WHERE id = ?1", params![user.id], |r| r.get(0))?;
+    let (hash, realm): (String, String) = state.db.conn().query_row(
+        "SELECT password_hash, realm FROM users WHERE id = ?1",
+        params![user.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if realm != "local" {
+        return Err(ApiError::BadRequest(format!("your password is managed by the '{realm}' realm")));
+    }
     if !auth::verify_password(&req.current_password, &hash) {
         return Err(ApiError::BadRequest("current password is wrong".into()));
     }

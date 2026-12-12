@@ -1,11 +1,12 @@
 mod account;
 mod avatars;
 mod hosts;
+mod realms;
 mod services;
 mod session;
 mod settings;
 mod updates;
-mod users;
+pub(crate) mod users;
 
 use axum::{
     http::StatusCode,
@@ -108,6 +109,12 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/login", post(session::login))
+        .route("/api/auth/realms", get(realms::public_list))
+        .route("/api/auth/oidc/{id}/start", get(realms::oidc_start))
+        .route("/api/auth/oidc/{id}/callback", get(realms::oidc_callback))
+        .route("/api/realms", get(realms::list).post(realms::create))
+        .route("/api/realms/{id}", put(realms::update).delete(realms::delete))
+        .route("/api/realms/{id}/test", post(realms::test))
         .route("/api/logout", post(session::logout))
         .route("/api/me", get(session::me))
         .route("/api/me/password", post(session::change_password))

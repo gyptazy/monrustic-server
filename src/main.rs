@@ -3,6 +3,7 @@ mod auth;
 mod checks;
 mod config;
 mod db;
+mod realms;
 mod scheduler;
 mod settings;
 mod web;

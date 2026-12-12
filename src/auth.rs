@@ -190,7 +190,8 @@ fn user_from_api_key(state: &AppState, key: &str) -> Result<CurrentUser, ApiErro
         let conn = state.db.conn();
         conn.query_row(
             "SELECT k.id, k.role, k.last_used, u.id, u.username, u.display_name FROM api_keys k JOIN users u ON u.id = k.user_id
-             WHERE k.token_hash = ?1 AND (k.expires_at IS NULL OR k.expires_at > ?2) AND u.enabled = 1",
+             WHERE k.token_hash = ?1 AND (k.expires_at IS NULL OR k.expires_at > ?2) AND u.enabled = 1
+               AND (u.realm = 'local' OR EXISTS (SELECT 1 FROM auth_realms r WHERE r.id = u.realm AND r.enabled = 1))",
             params![hash_api_key(key), ts],
             |r| {
                 Ok((
@@ -226,7 +227,8 @@ impl FromRequestParts<AppState> for CurrentUser {
             let conn = state.db.conn();
             conn.query_row(
                 "SELECT u.id, u.username, u.display_name FROM sessions s JOIN users u ON u.id = s.user_id
-                 WHERE s.token = ?1 AND s.expires_at > ?2 AND u.enabled = 1",
+                 WHERE s.token = ?1 AND s.expires_at > ?2 AND u.enabled = 1
+                   AND (u.realm = 'local' OR EXISTS (SELECT 1 FROM auth_realms r WHERE r.id = u.realm AND r.enabled = 1))",
                 params![token, now()],
                 |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
             )

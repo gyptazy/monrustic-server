@@ -386,3 +386,12 @@ img.avatar { object-fit: cover; padding: 0; background: var(--panel-3); flex: no
 .avatar-box { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
 .avatar-text { font-size: 13px; margin-bottom: 8px; }
 .avatar-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---------- Realms ---------- */
+.check-row { display: flex; gap: 22px; flex-wrap: wrap; margin: -4px 0 14px; }
+.form-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.login-sep { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 16px 0 12px; }
+.login-sep::before, .login-sep::after { content: ""; flex: 1; border-top: 1px solid var(--border); }
+.btn-sso { width: 100%; justify-content: center; margin-top: 8px; }
+@media (max-width: 820px) { .form-row-4 { grid-template-columns: 1fr 1fr; } }
+.modal .form-section { margin-top: 20px; }

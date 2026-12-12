@@ -91,7 +91,7 @@ fn load_users(state: &AppState, conn: &Connection) -> ApiResult<Vec<Value>> {
         }
     }
     let mut stmt = conn.prepare(
-        "SELECT u.id, u.username, u.display_name, u.email, u.role, u.enabled, u.created_at, u.last_login, a.updated_at
+        "SELECT u.id, u.username, u.display_name, u.email, u.role, u.enabled, u.created_at, u.last_login, a.updated_at, u.realm
          FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id ORDER BY u.username COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -103,6 +103,7 @@ fn load_users(state: &AppState, conn: &Connection) -> ApiResult<Vec<Value>> {
             "display_name": r.get::<_, String>(2)?,
             "avatar_url": super::avatars::avatar_url(state, id, &email, r.get::<_, Option<i64>>(8)?),
             "email": email,
+            "realm": r.get::<_, String>(9)?,
             "role": r.get::<_, String>(4)?,
             "enabled": r.get::<_, bool>(5)?,
             "created_at": r.get::<_, i64>(6)?,
@@ -184,6 +185,12 @@ pub async fn update_user(
     };
     let mut conn = state.db.conn();
     let tx = conn.transaction()?;
+    if hash.is_some() {
+        let realm: String = tx.query_row("SELECT realm FROM users WHERE id = ?1", params![id], |r| r.get(0))?;
+        if realm != "local" {
+            return Err(ApiError::BadRequest(format!("this user signs in through the '{realm}' realm and has no local password")));
+        }
+    }
     let n = tx.execute(
         "UPDATE users SET username = ?1, display_name = ?2, email = ?3, role = ?4, enabled = ?5 WHERE id = ?6",
         params![username, input.display_name.trim(), validate_email(&input.email)?, input.role, input.enabled, id],

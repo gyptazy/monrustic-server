@@ -103,6 +103,25 @@ runuser -u monrustic -- /opt/monrustic/bin/monrustic-server --config /opt/monrus
 systemctl restart monrustic-server
 ```
 
+### Authentication realms (LDAP / Active Directory, OpenID Connect)
+
+Under **Settings → Authentication realms** admins add external sign-in sources. The internal user
+database always stays available.
+
+* **LDAP / Active Directory**: the user is looked up with a service account (or anonymously) using the
+  user filter, then the password is checked by binding as that user. `ldaps://` and StartTLS are
+  supported. Groups come from an attribute on the user (`memberOf`) and/or a group search. Presets for
+  Active Directory, OpenLDAP and FreeIPA fill in the filters.
+* **OpenID Connect** (Keycloak, Entra ID, Authentik, Google, ...): authorization code flow with PKCE.
+  The ID token signature, issuer, audience and nonce are verified. Register
+  `https://<monrustic>/api/auth/oidc/<realm-id>/callback` as redirect URL at the provider (the
+  realm's *Test* button shows it).
+
+Users are created on their first sign-in as `login@realm` (can be turned off) and have no local
+password. Roles come from group mappings (admin/editor/viewer groups, by name or DN; updated at
+every sign-in) or the realm's default role; optionally only members of mapped groups may sign in.
+Disabling or deleting a realm immediately ends its users' sessions and API keys.
+
 ## Script plugins
 
 Put a YAML definition into the plugin directory and click **Reload plugins** on
@@ -152,6 +171,8 @@ password, the profile or API keys.
 | `/api/check-types`, `/api/check-types/reload` | check plugins |
 | `/api/users`, `/api/users/{id}`, `/api/usergroups`, `/api/usergroups/{id}` | user management (admin) |
 | `/api/settings` | runtime settings (admin) |
+| `/api/realms`, `/api/realms/{id}`, `/api/realms/{id}/test` | authentication realms (admin) |
+| `/api/auth/realms`, `/api/auth/oidc/{id}/start`, `/api/auth/oidc/{id}/callback` | login page and OpenID Connect sign-in |
 | `/api/about`, `/api/update-check` | version, project information, check for a newer GitHub release |
 | `/api/health` | unauthenticated health check |
 

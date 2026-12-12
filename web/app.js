@@ -174,27 +174,43 @@ const iconBtn = (act, icon, title, data = '', cls = '') =>
  * Login & shell
  * ==================================================================== */
 
-function renderLogin() {
+async function renderLogin() {
   clearInterval(state.refreshTimer);
   closeModal();
+  // Errors from an OpenID Connect sign-in come back as #/login?error=...
+  const { path, query } = parseHash();
+  const redirectError = path === '/login' ? query.get('error') : null;
+  let realmList = [];
+  try { realmList = await api('GET', '/api/auth/realms'); } catch (_) { /* offer the local login only */ }
+  const ldapRealms = realmList.filter((r) => r.type === 'ldap');
+  const oidcRealms = realmList.filter((r) => r.type === 'oidc');
+  let lastRealm = 'local';
+  try { lastRealm = localStorage.getItem('monrustic.realm') || 'local'; } catch (_) { /* storage unavailable */ }
+  if (!ldapRealms.some((r) => r.id === lastRealm)) lastRealm = 'local';
   $('#app').innerHTML = `
     <div class="login-wrap">
       <form class="login-card" id="login-form" autocomplete="on">
         <div class="brand"><img src="/assets/logo.svg" alt=""><div class="brand-name">Mon<span>rustic</span></div></div>
         <div class="tagline">Infrastructure monitoring</div>
-        <div id="login-error"></div>
+        <div id="login-error">${redirectError ? `<div class="form-error">${esc(redirectError)}</div>` : ''}</div>
         <div class="field"><label for="lu">Username</label><input class="input" id="lu" name="username" autocomplete="username" required autofocus></div>
         <div class="field"><label for="lp">Password</label><input class="input" id="lp" name="password" type="password" autocomplete="current-password" required></div>
+        ${ldapRealms.length ? `<div class="field"><label for="lr">Sign in with</label>${selectInput('realm', [['local', 'Monrustic account'], ...ldapRealms.map((r) => [r.id, r.name])], lastRealm).replace('<select', '<select id="lr"')}</div>` : ''}
         <button class="btn btn-primary" type="submit">Sign in</button>
+        ${oidcRealms.length ? `<div class="login-sep"><span>or</span></div>
+          ${oidcRealms.map((r) => `<a class="btn btn-sso" href="/api/auth/oidc/${encodeURIComponent(r.id)}/start">${ICON.key}<span>Sign in with ${esc(r.name)}</span></a>`).join('')}` : ''}
       </form>
     </div>`;
+  if (redirectError) history.replaceState(null, '', location.pathname);
   $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
-    const b = $('button', f);
+    const b = $('button[type=submit]', f);
     b.disabled = true;
+    const realm = f.realm ? f.realm.value : 'local';
     try {
-      await api('POST', '/api/login', { username: f.username.value, password: f.password.value });
+      await api('POST', '/api/login', { username: f.username.value, password: f.password.value, realm });
+      try { localStorage.setItem('monrustic.realm', realm); } catch (_) { /* storage unavailable */ }
       await boot();
     } catch (err) {
       $('#login-error').innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
@@ -285,6 +301,7 @@ async function boot() {
 const ROUTES = [
   [/^\/?$/, viewDashboard],
   [/^\/dashboard$/, viewDashboard],
+  [/^\/login$/, viewDashboard],
   [/^\/hosts$/, viewHosts],
   [/^\/hosts\/(\d+)$/, viewHost],
   [/^\/hostgroups$/, viewHostGroups],
@@ -390,8 +407,9 @@ function openModal({ title, body, submitLabel = 'Save', wide = false, danger = f
     const submit = $('button[type=submit]', form);
     submit.disabled = true;
     try {
-      await onSubmit(form);
-      closeModal();
+      // Returning false keeps the dialog open (e.g. to show a test result).
+      if ((await onSubmit(form)) !== false) closeModal();
+      else submit.disabled = false;
     } catch (err) {
       $('.modal-error', form).innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
       submit.disabled = false;
@@ -443,6 +461,16 @@ const ACTIONS = {
   'map-zoom-in': () => mapZoom(1.25),
   'map-zoom-out': () => mapZoom(0.8),
   'map-fit': () => mapFit(),
+  'realm-add-ldap': () => realmForm('ldap', null),
+  'realm-add-oidc': () => realmForm('oidc', null),
+  'realm-edit': (el) => { const r = state.realms.find((x) => x.id === el.dataset.id); if (r) realmForm(r.type, r); },
+  'realm-test': (el) => { const r = state.realms.find((x) => x.id === el.dataset.id); if (r) realmTest(r); },
+  'realm-delete': (el) => confirmDialog('Delete realm', `Delete <b>${esc(el.dataset.name)}</b>?${Number(el.dataset.users)
+    ? ` Its ${esc(el.dataset.users)} user(s) are kept but can no longer sign in.` : ''}`, async () => {
+    await api('DELETE', `/api/realms/${el.dataset.id}`);
+    toast('Realm deleted', 'ok');
+    await refreshRealms();
+  }),
   'settings-defaults': () => {
     $('#settings-fields').innerHTML = settingsForm(state.settingsData.defaults);
     toast('Loaded the config file values - save to apply them');
@@ -1108,11 +1136,201 @@ function settingsForm(s) {
     </div>`;
 }
 
+/* ---------- Authentication realms (Settings) ---------- */
+
+const LDAP_PRESETS = {
+  ad: { label: 'Active Directory', user_filter: '(&(objectClass=user)(sAMAccountName={username}))', display_name_attribute: 'displayName', email_attribute: 'mail', group_attribute: 'memberOf', group_base_dn: '', group_filter: '' },
+  openldap: { label: 'OpenLDAP / 389 DS (memberOf)', user_filter: '(&(objectClass=inetOrgPerson)(uid={username}))', display_name_attribute: 'displayName', email_attribute: 'mail', group_attribute: 'memberOf', group_base_dn: '', group_filter: '' },
+  groups: { label: 'OpenLDAP (group search)', user_filter: '(&(objectClass=inetOrgPerson)(uid={username}))', display_name_attribute: 'cn', email_attribute: 'mail', group_attribute: '', group_base_dn: '', group_filter: '(|(&(objectClass=groupOfNames)(member={dn}))(&(objectClass=groupOfUniqueNames)(uniqueMember={dn}))(&(objectClass=posixGroup)(memberUid={username})))' },
+  freeipa: { label: 'FreeIPA', user_filter: '(&(objectClass=person)(uid={username}))', display_name_attribute: 'displayName', email_attribute: 'mail', group_attribute: 'memberOf', group_base_dn: '', group_filter: '' },
+};
+
+const lines = (v) => (v || []).join('\n');
+const splitLines = (v) => v.split('\n').map((x) => x.trim()).filter(Boolean);
+const callbackUrl = (id) => `${location.origin}/api/auth/oidc/${id || '<id>'}/callback`;
+
+function realmsTable(list) {
+  if (!list.length) return emptyState('No external realms. Users sign in with accounts from the internal user database only.');
+  return `<div class="table-wrap"><table class="tbl"><thead><tr>
+      <th>Realm</th><th>Type</th><th class="hide-sm">Server</th><th>Users</th><th>Status</th><th></th></tr></thead><tbody>
+    ${list.map((r) => `<tr class="${r.enabled ? '' : 'disabled'}">
+      <td class="nowrap"><b>${esc(r.name)}</b><div class="addr">${esc(r.id)}</div></td>
+      <td><span class="tag">${r.type === 'ldap' ? 'LDAP / AD' : 'OpenID Connect'}</span></td>
+      <td class="mono small hide-sm msg">${esc(r.type === 'ldap' ? r.config.url : r.config.issuer_url)}</td>
+      <td>${r.users}</td>
+      <td>${r.enabled ? '<span class="tag hs-UP">enabled</span>' : '<span class="tag">disabled</span>'}</td>
+      <td><div class="row-actions">
+        ${iconBtn('realm-test', 'play', 'Test', `data-id="${esc(r.id)}"`)}
+        ${iconBtn('realm-edit', 'edit', 'Edit', `data-id="${esc(r.id)}"`)}
+        ${iconBtn('realm-delete', 'trash', 'Delete', `data-id="${esc(r.id)}" data-name="${esc(r.name)}" data-users="${r.users}"`, 'btn-danger')}
+      </div></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+async function refreshRealms() {
+  state.realms = await api('GET', '/api/realms');
+  if ($('#realms')) $('#realms').innerHTML = realmsTable(state.realms);
+}
+
+function realmForm(type, realm) {
+  const editing = !!realm;
+  const r = realm || { id: '', name: '', enabled: true, type, config: {} };
+  const c = {
+    ...(type === 'ldap'
+      ? { url: '', starttls: false, verify_tls: true, bind_dn: '', bind_password: '', base_dn: '', ...LDAP_PRESETS.ad, timeout_s: 10 }
+      : { issuer_url: '', client_id: '', client_secret: '', scopes: 'openid profile email', username_claim: 'preferred_username', email_claim: 'email', name_claim: 'name', groups_claim: 'groups', redirect_url: '' }),
+    auto_create: true, default_role: 'viewer', admin_groups: [], editor_groups: [], viewer_groups: [], require_group: false,
+    ...r.config,
+  };
+  const pw = (name, label, value, help) => field(label, `<input class="input" type="password" name="${name}" value="${esc(value)}" autocomplete="new-password">`, help);
+  const ldap = `
+    <h3 class="form-section">Directory</h3>
+    ${editing ? '' : field('Preset', selectInput('preset', Object.entries(LDAP_PRESETS).map(([k, v]) => [k, v.label]), 'ad'), 'Fills the filter and attributes below.')}
+    <div class="form-row">
+      ${field('Server URL', textInput('url', c.url, 'required placeholder="ldaps://dc01.example.com:636"'), 'ldap:// or ldaps://, IPv4, IPv6 or DNS name.', true)}
+      ${field('Base DN', textInput('base_dn', c.base_dn, 'required placeholder="dc=example,dc=com"'), 'Where users are searched.', true)}
+    </div>
+    <div class="check-row">${checkbox('starttls', 'Use StartTLS (ldap://)', c.starttls)}${checkbox('verify_tls', 'Verify TLS certificate', c.verify_tls)}</div>
+    <div class="form-row">
+      ${field('Bind DN', textInput('bind_dn', c.bind_dn, 'placeholder="CN=svc-monrustic,OU=Service,DC=example,DC=com"'), 'Service account for user lookups. Empty: anonymous search.')}
+      ${pw('bind_password', 'Bind password', c.bind_password, editing ? 'Leave unchanged to keep the stored password.' : '')}
+    </div>
+    ${field('User filter', textInput('user_filter', c.user_filter, 'required class="mono"'), '{username} is replaced with the login name.', true)}
+    <div class="form-row-3">
+      ${field('Display name attribute', textInput('display_name_attribute', c.display_name_attribute))}
+      ${field('Email attribute', textInput('email_attribute', c.email_attribute))}
+      ${field('Timeout (s)', `<input class="input" type="number" name="timeout_s" min="1" max="60" value="${esc(c.timeout_s)}">`)}
+    </div>
+    <div class="form-row-3">
+      ${field('Group attribute', textInput('group_attribute', c.group_attribute), 'On the user, e.g. memberOf.')}
+      ${field('Group base DN', textInput('group_base_dn', c.group_base_dn, 'placeholder="ou=groups,dc=example,dc=com"'), 'Optional group search.')}
+      ${field('Group filter', textInput('group_filter', c.group_filter, 'class="mono"'), '{dn} / {username} are replaced.')}
+    </div>`;
+  const oidc = `
+    <h3 class="form-section">Provider</h3>
+    <div class="form-row">
+      ${field('Issuer URL', textInput('issuer_url', c.issuer_url, 'required placeholder="https://login.example.com/realms/main"'), 'Discovery uses /.well-known/openid-configuration.', true)}
+      ${field('Scopes', textInput('scopes', c.scopes, 'required'), 'Must include openid. Add groups if your provider needs it.', true)}
+    </div>
+    <div class="form-row">
+      ${field('Client ID', textInput('client_id', c.client_id, 'required'), '', true)}
+      ${pw('client_secret', 'Client secret', c.client_secret, editing ? 'Leave unchanged to keep the stored secret.' : 'Empty for public clients (PKCE only).')}
+    </div>
+    ${field('Redirect URL', textInput('redirect_url', c.redirect_url, `placeholder="${esc(callbackUrl(r.id))}"`),
+      'Register this callback URL at the provider. Leave empty to use the address the web interface is opened with.')}
+    <div class="form-row form-row-4">
+      ${field('Username claim', textInput('username_claim', c.username_claim))}
+      ${field('Email claim', textInput('email_claim', c.email_claim))}
+      ${field('Name claim', textInput('name_claim', c.name_claim))}
+      ${field('Groups claim', textInput('groups_claim', c.groups_claim))}
+    </div>`;
+  openModal({
+    title: editing ? `Edit realm ${r.name}` : type === 'ldap' ? 'Add LDAP / Active Directory realm' : 'Add OpenID Connect realm',
+    submitLabel: editing ? 'Save' : 'Create realm',
+    wide: true,
+    body: `
+      <div class="form-row">
+        ${field('Name', textInput('name', r.name, `required maxlength="64" placeholder="${type === 'ldap' ? 'Company AD' : 'Keycloak'}"`), 'Shown on the login page.', true)}
+        ${field('Realm ID', textInput('id', r.id, `required maxlength="32" pattern="[a-z0-9-]+" placeholder="${type === 'ldap' ? 'corp' : 'sso'}" ${editing ? 'disabled' : ''}`),
+          'Lowercase letters, digits and -. Users are named login@id.', true)}
+      </div>
+      ${checkbox('enabled', 'Enabled (users can sign in through this realm)', r.enabled)}
+      ${type === 'ldap' ? ldap : oidc}
+      <h3 class="form-section">Users and roles</h3>
+      <div class="form-row">
+        ${field('Default role', selectInput('default_role', [['viewer', 'Viewer'], ['editor', 'Editor'], ['admin', 'Admin']], c.default_role), 'For users who match no group below.')}
+        <div class="field"><span class="label">Accounts</span>${checkbox('auto_create', 'Create users on their first sign-in', c.auto_create)}
+          ${checkbox('require_group', 'Only members of the groups below may sign in', c.require_group)}</div>
+      </div>
+      <div class="form-row-3">
+        ${field('Admin groups', `<textarea class="input mono" name="admin_groups" rows="3">${esc(lines(c.admin_groups))}</textarea>`, 'One per line: group name or full DN.')}
+        ${field('Editor groups', `<textarea class="input mono" name="editor_groups" rows="3">${esc(lines(c.editor_groups))}</textarea>`)}
+        ${field('Viewer groups', `<textarea class="input mono" name="viewer_groups" rows="3">${esc(lines(c.viewer_groups))}</textarea>`)}
+      </div>
+      <div class="help">With group mappings, the role is updated from the groups at every sign-in (highest match wins).</div>`,
+    onMount: (f) => {
+      f.preset?.addEventListener('change', () => {
+        const p = LDAP_PRESETS[f.preset.value];
+        for (const k of ['user_filter', 'display_name_attribute', 'email_attribute', 'group_attribute', 'group_base_dn', 'group_filter']) f[k].value = p[k];
+      });
+      f.name.addEventListener('input', () => {
+        if (!editing && !f.id.dataset.touched) f.id.value = f.name.value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+      });
+      f.id.addEventListener('input', () => { f.id.dataset.touched = '1'; });
+    },
+    onSubmit: async (f) => {
+      const val = (n) => f[n].value.trim();
+      const config = {
+        auto_create: f.auto_create.checked, default_role: val('default_role'), require_group: f.require_group.checked,
+        admin_groups: splitLines(f.admin_groups.value), editor_groups: splitLines(f.editor_groups.value), viewer_groups: splitLines(f.viewer_groups.value),
+      };
+      if (type === 'ldap') {
+        Object.assign(config, {
+          url: val('url'), starttls: f.starttls.checked, verify_tls: f.verify_tls.checked, bind_dn: val('bind_dn'), bind_password: f.bind_password.value,
+          base_dn: val('base_dn'), user_filter: val('user_filter'), display_name_attribute: val('display_name_attribute'), email_attribute: val('email_attribute'),
+          group_attribute: val('group_attribute'), group_base_dn: val('group_base_dn'), group_filter: val('group_filter'), timeout_s: Number(val('timeout_s')) || 10,
+        });
+      } else {
+        Object.assign(config, {
+          issuer_url: val('issuer_url'), client_id: val('client_id'), client_secret: f.client_secret.value, scopes: val('scopes'),
+          username_claim: val('username_claim'), email_claim: val('email_claim'), name_claim: val('name_claim'), groups_claim: val('groups_claim'), redirect_url: val('redirect_url'),
+        });
+      }
+      const body = { id: editing ? r.id : val('id'), name: val('name'), enabled: f.enabled.checked, type, config };
+      if (editing) await api('PUT', `/api/realms/${r.id}`, body); else await api('POST', '/api/realms', body);
+      toast(editing ? 'Realm saved' : 'Realm created - use Test to check it', 'ok');
+      await refreshRealms();
+    },
+  });
+}
+
+function realmTestResult(res) {
+  const rows = [];
+  if (res.dn) rows.push(['DN', `<span class="mono small">${esc(res.dn)}</span>`]);
+  if (res.user) {
+    rows.push(['Username', `<span class="mono">${esc(res.user.login)}@${esc(state.realmTesting)}</span>`]);
+    rows.push(['Name', esc(res.user.display_name) || '—'], ['Email', esc(res.user.email) || '—']);
+    rows.push(['Groups', res.user.groups.length ? res.user.groups.map((g) => `<span class="tag">${esc(g)}</span>`).join('') : '—']);
+    rows.push(['Role', `<span class="tag role-${esc(res.role)}">${esc(res.role)}</span> <span class="muted small">(${esc(res.role_source)})</span>`]);
+    if (!res.allowed) rows.push(['Sign-in', '<span class="text-crit">denied: not in a mapped group</span>']);
+  }
+  if (res.discovery) {
+    rows.push(['Issuer', `<span class="mono small">${esc(res.discovery.issuer)}</span>`]);
+    rows.push(['Authorization', `<span class="mono small">${esc(res.discovery.authorization_endpoint)}</span>`]);
+    rows.push(['Callback URL', `<div class="token-box"><span class="grow mono small">${esc(res.callback_url)}</span>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(res.callback_url)}"`)}</div>`]);
+  }
+  return `<div class="update-state ${res.ok ? 'current' : 'unknown'}">${res.ok ? ICON.check : ICON.alert}<div><b>${res.ok ? 'Success' : 'Failed'}</b><div class="muted">${esc(res.message)}</div></div></div>
+    ${rows.length ? `<dl class="kv section-gap">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : ''}`;
+}
+
+function realmTest(realm) {
+  state.realmTesting = realm.id;
+  const ldap = realm.type === 'ldap';
+  openModal({
+    title: `Test realm ${realm.name}`,
+    submitLabel: 'Run test',
+    wide: true,
+    body: `${ldap ? `<div class="help">Without a username only the connection and the service account are checked. With a username the user is looked up
+        and the resulting role is shown; with a password the password is checked too.</div>
+      <div class="form-row section-gap">${field('Username', textInput('username', '', 'autocomplete="off"'))}
+        ${field('Password', '<input class="input" type="password" name="password" autocomplete="new-password">')}</div>`
+      : '<div class="help">Loads the provider configuration and shows the callback URL to register at the provider.</div>'}
+      <div id="realm-test-result" class="section-gap"></div>`,
+    onSubmit: async (f) => {
+      $('#realm-test-result').innerHTML = '<span class="muted">Testing…</span>';
+      const body = ldap ? { username: f.username.value, password: f.password.value } : {};
+      $('#realm-test-result').innerHTML = realmTestResult(await api('POST', `/api/realms/${realm.id}/test`, body));
+      return false;
+    },
+  });
+}
+
 async function viewSettings(_p, _q, refresh) {
   if (refresh) return;
   setCrumbs([['Settings']]);
-  const data = await api('GET', '/api/settings');
+  const [data, realmList] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/realms')]);
   state.settingsData = data;
+  state.realms = realmList;
   $('#view').innerHTML = `
     ${pageHead('Settings', 'Server settings, applied immediately without a restart')}
     <div class="grid grid-dash">
@@ -1128,6 +1346,13 @@ async function viewSettings(_p, _q, refresh) {
             after a change, run <span class="mono">monrustic-server --reset-settings</span> and restart the service to return to the config file values.</div>
         </div>
       </div>
+    </div>
+    <div class="card section-gap">
+      <div class="card-head"><h2>Authentication realms</h2>
+        <div class="actions">${btn('realm-add-ldap', 'Add LDAP / AD', 'plus', 'btn-sm')}${btn('realm-add-oidc', 'Add OpenID Connect', 'plus', 'btn-sm')}</div></div>
+      <div class="card-body api-help muted">Let users sign in with accounts from LDAP, Active Directory or an OpenID Connect provider
+        (Keycloak, Entra ID, Authentik, Google, …). The internal user database always stays available.</div>
+      <div id="realms">${realmsTable(state.realms)}</div>
     </div>`;
   const form = $('#settings-form');
   form.addEventListener('change', (e) => {
@@ -1607,7 +1832,7 @@ async function viewUsers() {
     <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr>
       <th>User</th><th class="hide-sm">E-mail</th><th>Role</th><th class="hide-sm">Groups</th><th class="hide-sm">Last login</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr class="${u.enabled ? '' : 'disabled'}">
-        <td><div class="name-cell">${avatar(u)}<div>${esc(u.username)}<div class="addr">${esc(u.display_name)}</div></div></div></td>
+        <td><div class="name-cell">${avatar(u)}<div>${esc(u.username)}${u.realm && u.realm !== 'local' ? ` <span class="tag">${esc(u.realm)}</span>` : ''}<div class="addr">${esc(u.display_name)}</div></div></div></td>
         <td class="hide-sm">${esc(u.email) || '<span class="muted">—</span>'}</td>
         <td><span class="tag role-${esc(u.role)}">${esc(u.role)}</span>${u.enabled ? '' : '<span class="tag">disabled</span>'}</td>
         <td class="hide-sm">${u.groups.map((g) => `<span class="tag">${esc(gname[g] || g)}</span>`).join('') || '<span class="muted">—</span>'}</td>
@@ -1631,7 +1856,9 @@ async function userForm(user) {
       </div>
       <div class="form-row">
         ${field('E-mail', textInput('email', u.email, 'type="email"'))}
-        ${field(user ? 'New password' : 'Password', '<input class="input" type="password" name="password" autocomplete="new-password">', user ? 'Leave empty to keep the current password' : 'At least 8 characters', !user)}
+        ${user && user.realm && user.realm !== 'local'
+          ? `<div class="field"><span class="label">Password</span><div class="help">Signs in through the <b>${esc(user.realm)}</b> realm; there is no local password.</div><input type="hidden" name="password" value=""></div>`
+          : field(user ? 'New password' : 'Password', '<input class="input" type="password" name="password" autocomplete="new-password">', user ? 'Leave empty to keep the current password' : 'At least 8 characters', !user)}
       </div>
       ${field('Role', selectInput('role', [['viewer', 'Viewer'], ['editor', 'Editor'], ['admin', 'Administrator']], u.role), ROLE_HELP)}
       <div class="field"><span class="label">User groups</span>
@@ -1818,16 +2045,19 @@ async function viewAccount(_p, _q, refresh) {
         <input type="file" id="avatar-file" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif">
         ${field('Username', textInput('username', me.username, 'disabled'), 'Only an administrator can change the username.')}
         ${field('Display name', textInput('display_name', me.display_name, 'maxlength="128" autocomplete="name"'))}
-        ${field('Email', `<input class="input" type="email" name="email" value="${esc(me.email || '')}" maxlength="254" autocomplete="email" placeholder="you@example.com">`, 'Used for notifications in the future.')}
+        ${field('Email', `<input class="input" type="email" name="email" value="${esc(me.email || '')}" maxlength="254" autocomplete="email" placeholder="you@example.com">`,
+          me.realm && me.realm !== 'local' ? `Name and email are updated from ${me.realm} at every sign-in.` : 'Used for notifications in the future.')}
         <button class="btn btn-primary" type="submit">${ICON.check}<span>Save profile</span></button>
       </div></form>
-      <form class="card" id="pw-form" novalidate><div class="card-head"><h2>Change password</h2></div><div class="card-body">
+      ${me.realm && me.realm !== 'local' ? `<div class="card"><div class="card-head"><h2>Password</h2></div><div class="card-body">
+        <div class="info-box"><h3>Managed by ${esc(me.realm)}</h3>You sign in through the <b>${esc(me.realm)}</b> realm. Change your password there.</div>
+      </div></div>` : `<form class="card" id="pw-form" novalidate><div class="card-head"><h2>Change password</h2></div><div class="card-body">
         <div id="pw-error"></div>
         ${field('Current password', '<input class="input" type="password" name="current" autocomplete="current-password" required>')}
         ${field('New password', '<input class="input" type="password" name="new1" autocomplete="new-password" required>', 'At least 8 characters. Your other sessions are signed out.')}
         ${field('Repeat new password', '<input class="input" type="password" name="new2" autocomplete="new-password" required>')}
         <button class="btn btn-primary" type="submit">${ICON.key}<span>Change password</span></button>
-      </div></form>
+      </div></form>`}
     </div>
     <div class="card section-gap">
       <div class="card-head"><h2>API keys</h2><span class="muted" id="api-key-count">${keys.length}</span>
@@ -1867,7 +2097,7 @@ async function viewAccount(_p, _q, refresh) {
       $('#profile-error').innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
     }
   });
-  $('#pw-form').addEventListener('submit', async (e) => {
+  $('#pw-form')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
     const err = $('#pw-error');

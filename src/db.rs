@@ -63,6 +63,16 @@ CREATE TABLE IF NOT EXISTS host_group_members (
     PRIMARY KEY (group_id, host_id)
 );
 
+-- External authentication realms (LDAP / Active Directory, OpenID Connect).
+CREATE TABLE IF NOT EXISTS auth_realms (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    enabled    INTEGER NOT NULL DEFAULT 1,
+    type       TEXT NOT NULL CHECK (type IN ('ldap','oidc')),
+    config     TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
 -- Profile pictures uploaded by users.
 CREATE TABLE IF NOT EXISTS user_avatars (
     user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
@@ -152,6 +162,21 @@ impl Db {
         if !has_os {
             conn.execute_batch("ALTER TABLE hosts ADD COLUMN os_type TEXT NOT NULL DEFAULT ''")?;
         }
+        // Users of external authentication realms.
+        let has_realm: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'realm'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_realm {
+            conn.execute_batch(
+                "ALTER TABLE users ADD COLUMN realm TEXT NOT NULL DEFAULT 'local';
+                 ALTER TABLE users ADD COLUMN external_id TEXT;",
+            )?;
+        }
+        conn.execute_batch(
+            "CREATE UNIQUE INDEX IF NOT EXISTS users_external ON users (realm, external_id) WHERE external_id IS NOT NULL",
+        )?;
         // The Proxmox check was renamed from `proxmox` to `proxmox_ve`.
         conn.execute("UPDATE services SET check_type = 'proxmox_ve' WHERE check_type = 'proxmox'", [])?;
         Ok(Self(Arc::new(Mutex::new(conn))))
