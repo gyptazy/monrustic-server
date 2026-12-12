@@ -98,6 +98,7 @@ const ICON = {
   fit: I('<path d="M3 8V3h5M21 8V3h-5M3 16v5h5M21 16v5h-5"/>'),
   minus: I('<path d="M5 12h14"/>'),
   settings: I('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
+  download: I('<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>'),
   external: I('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
   copy: I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
 };
@@ -149,9 +150,9 @@ function pageHead(title, sub, actions = '') {
 }
 
 const btn = (act, label, icon, cls = '', data = '') =>
-  `<button class="btn ${cls}" data-act="${act}" ${data}>${icon ? ICON[icon] : ''}${label ? `<span>${label}</span>` : ''}</button>`;
+  `<button type="button" class="btn ${cls}" data-act="${act}" ${data}>${icon ? ICON[icon] : ''}${label ? `<span>${label}</span>` : ''}</button>`;
 const iconBtn = (act, icon, title, data = '', cls = '') =>
-  `<button class="btn btn-ghost btn-icon ${cls}" data-act="${act}" title="${esc(title)}" ${data}>${ICON[icon]}</button>`;
+  `<button type="button" class="btn btn-ghost btn-icon ${cls}" data-act="${act}" title="${esc(title)}" ${data}>${ICON[icon]}</button>`;
 
 /* ======================================================================
  * Login & shell
@@ -198,7 +199,8 @@ const NAV = [
   { href: '#/plugins', label: 'Check Plugins', icon: 'puzzle', match: /^\/plugins/ },
   { href: '#/users', label: 'Users', icon: 'user', match: /^\/users/, admin: true },
   { href: '#/usergroups', label: 'User Groups', icon: 'users', match: /^\/usergroups/, admin: true },
-  { href: '#/settings', label: 'Settings', icon: 'settings', match: /^\/settings/ },
+  { href: '#/updates', label: 'Updates', icon: 'download', match: /^\/updates/ },
+  { href: '#/settings', label: 'Settings', icon: 'settings', match: /^\/settings/, admin: true },
 ];
 
 function renderShell() {
@@ -282,6 +284,7 @@ const ROUTES = [
   [/^\/usergroups$/, viewUserGroups],
   [/^\/account$/, viewAccount],
   [/^\/settings$/, viewSettings],
+  [/^\/updates$/, viewUpdates],
 ];
 
 function parseHash() {
@@ -427,6 +430,10 @@ const ACTIONS = {
   'map-zoom-in': () => mapZoom(1.25),
   'map-zoom-out': () => mapZoom(0.8),
   'map-fit': () => mapFit(),
+  'settings-defaults': () => {
+    $('#settings-fields').innerHTML = settingsForm(state.settingsData.defaults);
+    toast('Loaded the config file values - save to apply them');
+  },
   'update-check': async (el) => {
     el.disabled = true;
     try {
@@ -724,6 +731,7 @@ async function viewHost([id]) {
       <h3>Active monitoring</h3>
       <div>This host is monitored by an agent that pushes its check results to Monrustic. The agent is not available yet;
       services defined here stay <b>PENDING</b> until it reports. The server does not poll this host.</div>
+      ${state.me.agents_enabled ? '' : `<div class="form-error section-gap">Agent connections are currently denied in ${isAdmin() ? '<a href="#/settings">Settings</a>' : 'Settings'}.</div>`}
       ${h.agent_token ? `<div class="field section-gap"><span class="label">Agent token</span>
         <div class="token-box"><span class="grow">${esc(h.agent_token)}</span>
         ${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(h.agent_token)}"`)}
@@ -982,6 +990,138 @@ function mapInteractions() {
  * Settings
  * ==================================================================== */
 
+const LISTEN_MODES = [
+  ['all', 'All IPv4 and IPv6 addresses', ['0.0.0.0', '::']],
+  ['ipv4', 'All IPv4 addresses', ['0.0.0.0']],
+  ['ipv6', 'All IPv6 addresses', ['::']],
+  ['custom', 'Specific addresses', null],
+];
+
+function listenMode(addrs) {
+  const key = [...addrs].sort().join(',');
+  const m = LISTEN_MODES.find(([, , a]) => a && [...a].sort().join(',') === key);
+  return m ? m[0] : 'custom';
+}
+
+/** URLs the interface can be reached at after a change, based on the current hostname. */
+function reachableUrl(settings) {
+  const host = location.hostname.replace(/^\[|\]$/g, '');
+  const isV4 = /^\d+\.\d+\.\d+\.\d+$/.test(host), isV6 = host.includes(':');
+  const a = settings.listen_addresses;
+  const covered = isV4 ? a.includes('0.0.0.0') || a.includes(host)
+    : isV6 ? a.includes('::') || a.includes(host)
+    : true; // a DNS name may resolve to any of the addresses
+  const shownHost = isV6 ? `[${host}]` : host;
+  return { covered, url: `${location.protocol}//${shownHost}:${settings.port}/${location.hash}` };
+}
+
+function settingsForm(s) {
+  const mode = listenMode(s.listen_addresses);
+  return `
+    <div class="card-body">
+      <div id="settings-error"></div>
+      <h3 class="form-section">Web interface</h3>
+      <div class="form-row">
+        ${field('TCP port', `<input class="input" type="number" name="port" min="1" max="65535" required value="${esc(s.port)}">`, 'Port of the web interface and the API.', true)}
+        ${field('Listen on', selectInput('listen_mode', LISTEN_MODES.map(([v, l]) => [v, l]), mode))}
+      </div>
+      <div class="field ${mode === 'custom' ? '' : 'hidden'}" id="custom-listen">
+        <label>Addresses</label>
+        <textarea class="input mono" name="listen_addresses" rows="3" placeholder="192.0.2.10&#10;2001:db8::10">${esc(mode === 'custom' ? s.listen_addresses.join('\n') : '')}</textarea>
+        <div class="help">One IPv4 or IPv6 address per line. The addresses must exist on this server.</div>
+      </div>
+      <h3 class="form-section">Agents</h3>
+      <div class="field">${checkbox('agents_enabled', 'Allow Monrustic agents to connect', s.agents_enabled)}
+        <div class="help">Agents report the results of hosts using active monitoring. When not allowed, every agent request is denied.
+        Agents are not available yet; this setting takes effect once they are.</div></div>
+      <h3 class="form-section">History</h3>
+      ${field('Keep history (days)', `<input class="input" type="number" name="history_retention_days" min="1" max="3650" required value="${esc(s.history_retention_days)}">`,
+        'Check results with their states, messages and metrics older than this are deleted to save space. Shortening it cleans up right away.', true)}
+    </div>
+    <div class="card-foot">
+      ${btn('settings-defaults', 'Load config file defaults', 'refresh', 'btn-ghost')}
+      <div class="grow"></div>
+      <button class="btn btn-primary" type="submit">${ICON.check}<span>Save settings</span></button>
+    </div>`;
+}
+
+async function viewSettings(_p, _q, refresh) {
+  if (refresh) return;
+  setCrumbs([['Settings']]);
+  const data = await api('GET', '/api/settings');
+  state.settingsData = data;
+  $('#view').innerHTML = `
+    ${pageHead('Settings', 'Server settings, applied immediately without a restart')}
+    <div class="grid grid-dash">
+      <form class="card" id="settings-form" novalidate>
+        <div class="card-head"><h2>Server</h2></div>
+        <div id="settings-fields">${settingsForm(data.settings)}</div>
+      </form>
+      <div class="card">
+        <div class="card-head"><h2>Currently listening</h2></div>
+        <div class="card-body">
+          <div id="active-listeners">${data.listeners.map((l) => `<div class="mono listener">${esc(l)}</div>`).join('')}</div>
+          <div class="help section-gap">Settings saved here override the config file. If the web interface is no longer reachable
+            after a change, run <span class="mono">monrustic-server --reset-settings</span> and restart the service to return to the config file values.</div>
+        </div>
+      </div>
+    </div>`;
+  const form = $('#settings-form');
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'listen_mode') $('#custom-listen').classList.toggle('hidden', e.target.value !== 'custom');
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    const err = $('#settings-error');
+    err.innerHTML = '';
+    const mode = LISTEN_MODES.find(([v]) => v === f.listen_mode.value);
+    const body = {
+      port: Number(f.port.value),
+      listen_addresses: mode[2] || f.listen_addresses.value.split(/[\s,]+/).filter(Boolean),
+      agents_enabled: f.agents_enabled.checked,
+      history_retention_days: Number(f.history_retention_days.value),
+    };
+    const before = state.settingsData.settings;
+    const moved = body.port !== before.port || [...body.listen_addresses].sort().join() !== [...before.listen_addresses].sort().join();
+    const save = async () => {
+      const submit = $('button[type=submit]', f);
+      submit.disabled = true;
+      try {
+        const saved = await api('PUT', '/api/settings', body);
+        state.settingsData = saved;
+        state.me.agents_enabled = saved.settings.agents_enabled;
+        $('#active-listeners').innerHTML = saved.listeners.map((l) => `<div class="mono listener">${esc(l)}</div>`).join('');
+        toast('Settings saved', 'ok');
+        if (!moved) return;
+        const r = reachableUrl(saved.settings);
+        const samePort = String(saved.settings.port) === (location.port || (location.protocol === 'https:' ? '443' : '80'));
+        if (!r.covered) {
+          err.innerHTML = `<div class="info-box"><h3>Web interface moved</h3>Monrustic no longer listens on
+            <b class="mono">${esc(location.hostname)}</b>. Open it on one of the addresses listed on the right.</div>`;
+        } else if (!samePort) {
+          toast(`Switching to ${r.url}`, 'ok');
+          setTimeout(() => { location.href = r.url; }, 1500);
+        }
+      } catch (ex) {
+        err.innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+      } finally {
+        submit.disabled = false;
+      }
+    };
+    if (moved) {
+      confirmDialog('Change listeners?', `Monrustic will listen on port <b>${esc(body.port)}</b> (${esc(mode[1])}) right away.
+        Open connections on the old address keep working until they are closed.`, save, 'Apply');
+    } else {
+      await save();
+    }
+  });
+}
+
+/* ======================================================================
+ * Updates
+ * ==================================================================== */
+
 const extLink = (url, label = url) => `<a class="ext-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)} ${ICON.external}</a>`;
 
 function updateBox(u) {
@@ -999,12 +1139,12 @@ function updateBox(u) {
     <div class="section-gap">${status}</div>`;
 }
 
-async function viewSettings(_p, _q, refresh) {
+async function viewUpdates(_p, _q, refresh) {
   if (refresh) return;
-  setCrumbs([['Settings']]);
+  setCrumbs([['Updates']]);
   const about = await api('GET', '/api/about');
   $('#view').innerHTML = `
-    ${pageHead('Settings', 'Updates and information about Monrustic')}
+    ${pageHead('Updates', 'Version, updates and information about Monrustic')}
     <div class="grid grid-2">
       <div class="card">
         <div class="card-head"><h2>Update</h2><div class="actions">${btn('update-check', 'Check now', 'refresh', 'btn-sm')}</div></div>

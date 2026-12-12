@@ -63,6 +63,12 @@ CREATE TABLE IF NOT EXISTS host_group_members (
     PRIMARY KEY (group_id, host_id)
 );
 
+-- Settings changed in the web interface (JSON values), overriding the config file.
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
 -- Host dependencies: a host is only reachable through its parents.
 CREATE TABLE IF NOT EXISTS host_parents (
     host_id   INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,

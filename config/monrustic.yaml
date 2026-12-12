@@ -3,6 +3,9 @@
 server:
   # Addresses the web interface listens on. Both IPv4 and IPv6 are supported;
   # IPv6 sockets are bound v6-only so both families can share the same port.
+  # Port, listeners, agent access and history can also be changed under Settings in
+  # the web interface; saved values there override this file
+  # (`monrustic-server --reset-settings` removes them again).
   listen:
     - "0.0.0.0:8080"
     - "[::]:8080"

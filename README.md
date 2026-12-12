@@ -40,7 +40,7 @@ server: the check scheduler, the REST API and the embedded web interface.
 
 * Script plugins: custom passive checks without recompiling (see below)
 * Check history with charts, status timeline and dashboard
-* Settings page with an update check against the GitHub releases and project information
+* Settings page (port, listeners, agent access, history retention) and an Updates page with a check against the GitHub releases
 
 ## Building
 
@@ -87,6 +87,19 @@ logging:
   level: info
 ```
 
+### Settings in the web interface
+
+Admins can change the port, the listen addresses, whether agents may connect and how many days of
+history to keep under **Configuration → Settings**. Changes apply immediately, without a restart:
+new listeners are opened before the old ones are closed, and nothing changes if an address cannot
+be bound. Saved settings are stored in the database and override the config file. If the web
+interface is no longer reachable, remove them and restart:
+
+```sh
+runuser -u monrustic -- /opt/monrustic/bin/monrustic-server --config /opt/monrustic/etc/monrustic.yaml --reset-settings
+systemctl restart monrustic-server
+```
+
 ## Script plugins
 
 Put a YAML definition into the plugin directory and click **Reload plugins** on
@@ -123,6 +136,7 @@ All endpoints live under `/api` and use the session cookie set by `POST /api/log
 | `/api/services`, `/api/services/{id}`, `/api/services/{id}/check`, `/api/services/{id}/history` | services |
 | `/api/check-types`, `/api/check-types/reload` | check plugins |
 | `/api/users`, `/api/users/{id}`, `/api/usergroups`, `/api/usergroups/{id}` | user management (admin) |
+| `/api/settings` | runtime settings (admin) |
 | `/api/about`, `/api/update-check` | version, project information, check for a newer GitHub release |
 | `/api/health` | unauthenticated health check |
 

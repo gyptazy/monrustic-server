@@ -79,6 +79,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> ApiResult<J
         "role": user.role,
         "default_password": default_pw,
         "version": env!("CARGO_PKG_VERSION"),
+        "agents_enabled": state.settings.get().agents_enabled,
     })))
 }
 

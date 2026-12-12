@@ -106,7 +106,7 @@ pub async fn run_job(state: &AppState, job: &Job) -> Result<(CheckResult, f64)> 
     Ok((result, duration))
 }
 
-fn housekeeping(db: &Db, retention_days: i64) -> Result<()> {
+pub fn housekeeping(db: &Db, retention_days: i64) -> Result<()> {
     let ts = now();
     let conn = db.conn();
     let deleted = conn.execute(
@@ -161,7 +161,7 @@ pub fn spawn(state: AppState) {
         let mut tick = tokio::time::interval(Duration::from_secs(3600));
         loop {
             tick.tick().await;
-            if let Err(e) = housekeeping(&st.db, st.config.scheduler.history_retention_days) {
+            if let Err(e) = housekeeping(&st.db, st.settings.get().history_retention_days) {
                 tracing::error!("housekeeping: {e}");
             }
         }

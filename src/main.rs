@@ -4,16 +4,21 @@ mod checks;
 mod config;
 mod db;
 mod scheduler;
+mod settings;
 mod web;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
-use socket2::{Domain, Protocol, Socket, Type};
 use tracing_subscriber::EnvFilter;
 
-use crate::{checks::Plugins, config::Config, db::Db};
+use crate::{
+    checks::Plugins,
+    config::Config,
+    db::Db,
+    settings::{Listeners, Settings, SharedSettings},
+};
 
 #[derive(Parser)]
 #[command(name = "monrustic-server", version, about = "Monrustic monitoring server")]
@@ -21,6 +26,10 @@ struct Cli {
     /// Path to the YAML configuration file.
     #[arg(short, long, default_value = "/opt/monrustic/etc/monrustic.yaml")]
     config: PathBuf,
+    /// Remove the settings saved in the web interface (listeners, port, ...) so the
+    /// config file applies again, then exit. Use this when the interface is unreachable.
+    #[arg(long)]
+    reset_settings: bool,
 }
 
 #[derive(Clone)]
@@ -28,21 +37,8 @@ pub struct AppState {
     pub db: Db,
     pub plugins: Plugins,
     pub config: Arc<Config>,
-}
-
-/// Creates a listener; IPv6 sockets are set to v6-only so "0.0.0.0" and "[::]"
-/// can be bound side by side on the same port.
-fn bind(addr: SocketAddr) -> Result<tokio::net::TcpListener> {
-    let domain = if addr.is_ipv6() { Domain::IPV6 } else { Domain::IPV4 };
-    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
-    if addr.is_ipv6() {
-        socket.set_only_v6(true)?;
-    }
-    socket.set_reuse_address(true)?;
-    socket.set_nonblocking(true)?;
-    socket.bind(&addr.into())?;
-    socket.listen(1024)?;
-    Ok(tokio::net::TcpListener::from_std(socket.into())?)
+    pub settings: Arc<SharedSettings>,
+    pub listeners: Arc<Listeners>,
 }
 
 #[tokio::main]
@@ -58,6 +54,14 @@ async fn main() -> Result<()> {
     let _ = checks::conn::crypto_provider().as_ref().clone().install_default();
 
     let db = Db::open(&config.database.path)?;
+    if cli.reset_settings {
+        if Settings::reset(&db)? {
+            println!("Stored settings removed; the config file {} applies again.", cli.config.display());
+        } else {
+            println!("No stored settings found; the config file {} already applies.", cli.config.display());
+        }
+        return Ok(());
+    }
     auth::ensure_default_admin(&db)?;
     let plugins = Plugins::new(&config.plugins.directory);
     tracing::info!(
@@ -65,20 +69,31 @@ async fn main() -> Result<()> {
         plugins.current().list().iter().map(|p| p.id.as_str()).collect::<Vec<_>>().join(", ")
     );
 
-    let state = AppState { db, plugins, config: Arc::new(config) };
+    let settings = Settings::load(&db, &config)?;
+    let state = AppState {
+        db,
+        plugins,
+        settings: Arc::new(SharedSettings::new(settings.clone())),
+        config: Arc::new(config),
+        listeners: Arc::new(Listeners::default()),
+    };
     scheduler::spawn(state.clone());
 
     let app = api::router().merge(web::router()).with_state(state.clone()).layer(axum::middleware::map_response(web::security_headers));
+    state.listeners.set_app(app);
+    if let Err(e) = state.listeners.start_all(&settings.socket_addrs()) {
+        // Never lock the admin out: fall back to the listeners of the config file.
+        let fallback = Settings::from_config(&state.config).socket_addrs();
+        tracing::error!("{e} from the saved settings; falling back to the config file listeners");
+        state.listeners.start_all(&fallback)?;
+    }
 
-    let mut servers = Vec::new();
-    for addr in &state.config.server.listen {
-        let listener = bind(*addr).with_context(|| format!("binding {addr}"))?;
-        tracing::info!("Monrustic web interface listening on http://{addr}");
-        let app = app.clone();
-        servers.push(tokio::spawn(async move { axum::serve(listener, app).await }));
+    // The listeners run as background tasks; wait for a shutdown signal.
+    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
     }
-    for s in servers {
-        s.await??;
-    }
+    tracing::info!("shutting down");
     Ok(())
 }

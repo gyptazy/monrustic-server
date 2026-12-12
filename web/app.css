@@ -367,3 +367,8 @@ textarea.input { height: auto; min-height: 70px; padding: 8px 11px; resize: vert
 .about-head { display: flex; gap: 14px; align-items: center; }
 .about-name { font-size: 20px; font-weight: 800; }
 .about-name span:first-child { color: var(--orange); }
+
+#settings-form .form-section { margin-top: 22px; }
+#settings-form .form-section:first-of-type { margin-top: 0; }
+.card-foot { display: flex; gap: 10px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--border); }
+.listener { padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--black); margin-bottom: 6px; }
