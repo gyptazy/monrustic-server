@@ -103,10 +103,11 @@ const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`
 const modeTag = (m) => `<span class="tag mode-${esc(m)}">${m === 'active' ? 'Active' : 'Passive'}</span>`;
 const osType = (id) => state.osTypes.find((o) => o.id === id);
 
-/** Small OS badge, rendered as an SVG data URI (the CSP forbids inline styles). */
+/** OS logo, or a small badge rendered as an SVG data URI when no logo exists (the CSP forbids inline styles). */
 function osIcon(id, size = 20, placeholder = false) {
   const o = osType(id);
   if (!o) return placeholder ? `<span class="os-icon os-none" title="OS not set">${'?'}</span>` : '';
+  if (o.icon) return `<img class="os-icon os-logo" width="${size}" height="${size}" alt="${esc(o.name)}" title="${esc(o.name)}" src="${esc(o.icon)}">`;
   const rgb = [1, 3, 5].map((i) => parseInt(o.color.slice(i, i + 2), 16));
   const light = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 160;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${o.color}"/>`

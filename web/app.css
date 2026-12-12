@@ -179,6 +179,7 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .tbl tr.disabled td { opacity: 0.5; }
 .name-cell { display: flex; align-items: center; gap: 10px; font-weight: 600; }
 .os-icon { display: block; flex: none; border-radius: 6px; }
+.os-icon.os-logo { border-radius: 0; object-fit: contain; }
 .os-icon.os-none { width: 22px; height: 22px; display: grid; place-items: center; background: var(--panel-3); border: 1px dashed var(--border-2); color: var(--muted); font-size: 11px; font-weight: 700; }
 .os-select { display: flex; align-items: center; gap: 10px; }
 .os-select .os-preview { display: flex; width: 28px; height: 28px; flex: none; border-radius: 6px; background: var(--panel-3); }

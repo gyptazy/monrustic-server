@@ -32,7 +32,8 @@ pub struct HostInput {
     groups: Vec<i64>,
 }
 
-/// Selectable operating systems: id, display name, icon label and icon colour.
+/// Selectable operating systems: id, display name, and label/colour of the fallback badge
+/// used when no logo exists in `web/os/`.
 const OS_TYPES: &[(&str, &str, &str, &str)] = &[
     ("linux", "Linux (generic)", "Lx", "#f5c211"),
     ("windows", "Windows", "Wi", "#0078d4"),
@@ -72,7 +73,10 @@ const OS_TYPES: &[(&str, &str, &str, &str)] = &[
 pub async fn os_types(_user: CurrentUser) -> Json<Value> {
     let mut list: Vec<Value> = OS_TYPES
         .iter()
-        .map(|(id, name, label, color)| json!({ "id": id, "name": name, "label": label, "color": color }))
+        .map(|(id, name, label, color)| {
+            let icon = crate::web::OS_ICONS.iter().any(|(i, _)| i == id).then(|| format!("/assets/os/{id}.png"));
+            json!({ "id": id, "name": name, "label": label, "color": color, "icon": icon })
+        })
         .collect();
     list.sort_by_key(|o| o["name"].as_str().unwrap_or_default().to_lowercase());
     Json(json!(list))

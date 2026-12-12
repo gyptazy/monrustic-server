@@ -1,7 +1,8 @@
 //! Embedded web interface (single page application).
 
 use axum::{
-    http::{header, HeaderValue},
+    extract::Path,
+    http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -14,6 +15,43 @@ const APP_JS: &str = include_str!("../web/app.js");
 const APP_CSS: &str = include_str!("../web/app.css");
 const LOGO_SVG: &str = include_str!("../web/logo.svg");
 
+/// Operating system logos (64x64 transparent PNGs), keyed by OS type id.
+pub const OS_ICONS: &[(&str, &[u8])] = &[
+    ("alma", include_bytes!("../web/os/alma.png")),
+    ("alpine", include_bytes!("../web/os/alpine.png")),
+    ("arch", include_bytes!("../web/os/arch.png")),
+    ("artix", include_bytes!("../web/os/artix.png")),
+    ("cachyos", include_bytes!("../web/os/cachyos.png")),
+    ("debian", include_bytes!("../web/os/debian.png")),
+    ("dragonflybsd", include_bytes!("../web/os/dragonflybsd.png")),
+    ("elementary", include_bytes!("../web/os/elementary.png")),
+    ("esx", include_bytes!("../web/os/esx.png")),
+    ("fedora", include_bytes!("../web/os/fedora.png")),
+    ("freebsd", include_bytes!("../web/os/freebsd.png")),
+    ("kali", include_bytes!("../web/os/kali.png")),
+    ("linux", include_bytes!("../web/os/linux.png")),
+    ("mint", include_bytes!("../web/os/mint.png")),
+    ("netapp", include_bytes!("../web/os/netapp.png")),
+    ("netbsd", include_bytes!("../web/os/netbsd.png")),
+    ("nixos", include_bytes!("../web/os/nixos.png")),
+    ("omarchy", include_bytes!("../web/os/omarchy.png")),
+    ("openbsd", include_bytes!("../web/os/openbsd.png")),
+    ("opensuse", include_bytes!("../web/os/opensuse.png")),
+    ("popos", include_bytes!("../web/os/popos.png")),
+    ("proxmox", include_bytes!("../web/os/proxmox.png")),
+    ("redhat", include_bytes!("../web/os/redhat.png")),
+    ("rocky", include_bytes!("../web/os/rocky.png")),
+    ("tails", include_bytes!("../web/os/tails.png")),
+    ("talos", include_bytes!("../web/os/talos.png")),
+    ("truenas", include_bytes!("../web/os/truenas.png")),
+    ("tuxedo", include_bytes!("../web/os/tuxedo.png")),
+    ("ubuntu", include_bytes!("../web/os/ubuntu.png")),
+    ("void", include_bytes!("../web/os/void.png")),
+    ("windows", include_bytes!("../web/os/windows.png")),
+    ("xcpng", include_bytes!("../web/os/xcpng.png")),
+    ("zimaos", include_bytes!("../web/os/zimaos.png")),
+];
+
 fn asset(content_type: &'static str, body: &'static str) -> Response {
     ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-cache")], body).into_response()
 }
@@ -24,6 +62,15 @@ pub fn router() -> Router<AppState> {
         .route("/assets/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
         .route("/assets/app.css", get(|| async { asset("text/css; charset=utf-8", APP_CSS) }))
         .route("/assets/logo.svg", get(|| async { asset("image/svg+xml", LOGO_SVG) }))
+        .route("/assets/os/{file}", get(os_icon))
+}
+
+async fn os_icon(Path(file): Path<String>) -> Response {
+    let id = file.strip_suffix(".png").unwrap_or_default();
+    match OS_ICONS.iter().find(|(name, _)| *name == id) {
+        Some((_, png)) => ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "max-age=86400")], *png).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 pub async fn security_headers(mut res: Response) -> Response {

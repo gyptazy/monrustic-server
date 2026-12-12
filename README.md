@@ -9,7 +9,7 @@ server: the check scheduler, the REST API and the embedded web interface.
 * Internal user database with users, user groups and roles
   (`viewer`, `editor`, `admin`). Default login: **admin / password**. Change it after the first login.
 * Hosts, host groups and services, all managed from the web interface
-* Optional operating system per host (Linux distributions, BSDs, Windows, hypervisors, storage appliances), shown with a small icon
+* Optional operating system per host (Linux distributions, BSDs, Windows, hypervisors, storage appliances), shown with its logo (see [`web/os/SOURCES.md`](web/os/SOURCES.md))
 * Two monitoring modes per host:
   * **Passive**: the server polls the host with check plugins
   * **Active**: an agent on the host reports results (the agent is not implemented yet;
