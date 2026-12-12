@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use super::{require_name, ApiError, ApiResult};
 use crate::{
     auth::{CurrentUser, Role},
-    checks::normalize_params,
+    checks::{mask_secrets, normalize_params, restore_secrets, Registry},
     db::now,
     scheduler, AppState,
 };
@@ -33,7 +33,7 @@ pub struct ServiceFilter {
     status: Option<String>,
 }
 
-fn load_services(conn: &Connection, id: Option<i64>, host_id: Option<i64>, status: Option<&str>) -> ApiResult<Vec<Value>> {
+fn load_services(reg: &Registry, conn: &Connection, id: Option<i64>, host_id: Option<i64>, status: Option<&str>) -> ApiResult<Vec<Value>> {
     let mut stmt = conn.prepare(
         "SELECT s.id, s.host_id, h.name, h.address, h.monitoring, s.name, s.check_type, s.params, s.interval_s,
                 s.timeout_s, s.enabled, s.status, s.message, s.metrics, s.last_check, s.last_change, s.next_check
@@ -64,7 +64,14 @@ fn load_services(conn: &Connection, id: Option<i64>, host_id: Option<i64>, statu
             "next_check": r.get::<_, Option<i64>>(16)?,
         }))
     })?;
-    Ok(rows.collect::<rusqlite::Result<_>>()?)
+    let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
+    for svc in &mut out {
+        let plugin = svc["check_type"].as_str().and_then(|t| reg.get(t));
+        if let (Some(plugin), Some(params)) = (plugin, svc["params"].as_object_mut()) {
+            mask_secrets(&plugin.info(), params);
+        }
+    }
+    Ok(out)
 }
 
 pub async fn list_services(
@@ -74,12 +81,12 @@ pub async fn list_services(
 ) -> ApiResult<Json<Value>> {
     let conn = state.db.conn();
     let status = f.status.filter(|s| !s.is_empty()).map(|s| s.to_uppercase());
-    Ok(Json(json!(load_services(&conn, None, f.host_id, status.as_deref())?)))
+    Ok(Json(json!(load_services(&state.plugins.current(), &conn, None, f.host_id, status.as_deref())?)))
 }
 
 pub async fn get_service(State(state): State<AppState>, _user: CurrentUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     let conn = state.db.conn();
-    load_services(&conn, Some(id), None, None)?.pop().map(Json).ok_or(ApiError::NotFound)
+    load_services(&state.plugins.current(), &conn, Some(id), None, None)?.pop().map(Json).ok_or(ApiError::NotFound)
 }
 
 #[derive(Deserialize)]
@@ -158,16 +165,32 @@ pub async fn create_service(
     )?;
     let id = conn.last_insert_rowid();
     tracing::info!("user '{}' created service '{}' ({}) on host {}", user.username, v.name, input.check_type, input.host_id);
-    load_services(&conn, Some(id), None, None)?.pop().map(Json).ok_or(ApiError::NotFound)
+    load_services(&state.plugins.current(), &conn, Some(id), None, None)?.pop().map(Json).ok_or(ApiError::NotFound)
 }
 
 pub async fn update_service(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(id): Path<i64>,
-    Json(input): Json<ServiceInput>,
+    Json(mut input): Json<ServiceInput>,
 ) -> ApiResult<Json<Value>> {
     user.require(Role::Editor)?;
+    // Secrets come back masked when the user did not change them.
+    let stored = {
+        let conn = state.db.conn();
+        conn.query_row("SELECT check_type, params FROM services WHERE id = ?1", params![id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .optional()?
+    };
+    if let Some((check_type, raw)) = stored {
+        if check_type == input.check_type {
+            if let Some(plugin) = state.plugins.current().get(&check_type) {
+                let stored: serde_json::Map<String, Value> = serde_json::from_str(&raw).unwrap_or_default();
+                restore_secrets(&plugin.info(), &mut input.params, &stored);
+            }
+        }
+    }
     let v = validate(&state, &input)?;
     let conn = state.db.conn();
     host_monitoring(&conn, input.host_id)?;
@@ -180,7 +203,7 @@ pub async fn update_service(
     if n == 0 {
         return Err(ApiError::NotFound);
     }
-    load_services(&conn, Some(id), None, None)?.pop().map(Json).ok_or(ApiError::NotFound)
+    load_services(&state.plugins.current(), &conn, Some(id), None, None)?.pop().map(Json).ok_or(ApiError::NotFound)
 }
 
 pub async fn delete_service(State(state): State<AppState>, user: CurrentUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {

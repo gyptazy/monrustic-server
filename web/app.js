@@ -737,6 +737,8 @@ function paramInput(spec, value) {
       return `<div class="field">${checkbox(name, esc(spec.label), !!v)}${spec.help ? `<div class="help">${esc(spec.help)}</div>` : ''}</div>`;
     case 'select':
       return field(spec.label, selectInput(name, spec.options.map((o) => [o, o]), v), spec.help, spec.required);
+    case 'password':
+      return field(spec.label, `<input class="input" type="password" name="${name}" autocomplete="new-password" value="${esc(v ?? '')}" placeholder="${v ? '' : 'not set'}">`, spec.help || (v ? 'Leave unchanged to keep the stored secret.' : ''), spec.required);
     case 'number':
       return field(spec.label, `<input class="input" type="number" step="any" name="${name}" value="${v === null || v === undefined ? '' : esc(v)}">`, spec.help, spec.required);
     default:

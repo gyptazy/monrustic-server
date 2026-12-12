@@ -5,10 +5,16 @@
 //! uses to render the service form, so new plugins - built-in or script based
 //! (see [`script`]) - show up in the UI without any frontend changes.
 
+pub mod conn;
+pub mod database;
 pub mod dns;
+pub mod dnszone;
 pub mod icmp;
+pub mod mail;
 pub mod ntp;
+pub mod proxmox;
 pub mod script;
+pub mod ssh;
 pub mod ssl;
 pub mod web;
 
@@ -102,7 +108,12 @@ pub enum ParamKind {
     Number,
     Bool,
     Select,
+    /// Secret string: masked in API responses, rendered as password field.
+    Password,
 }
+
+/// Placeholder returned instead of stored secrets.
+pub const SECRET_MASK: &str = "********";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ParamSpec {
@@ -131,6 +142,10 @@ impl ParamSpec {
             options: vec![],
             help: help.into(),
         }
+    }
+
+    pub fn password(name: &str, label: &str, help: &str) -> Self {
+        Self { kind: ParamKind::Password, ..Self::string(name, label, "", help) }
     }
 
     pub fn number(name: &str, label: &str, default: f64, help: &str) -> Self {
@@ -313,7 +328,7 @@ pub fn normalize_params(info: &PluginInfo, input: &Value) -> Result<Map<String, 
         let is_empty = matches!(&raw, Value::Null) || matches!(&raw, Value::String(s) if s.trim().is_empty());
         let value = if is_empty { spec.default.clone() } else { raw };
         let value = match spec.kind {
-            ParamKind::String => match value {
+            ParamKind::String | ParamKind::Password => match value {
                 Value::Null => Value::String(String::new()),
                 Value::String(s) => Value::String(s.trim().to_string()),
                 other => Value::String(other.to_string()),
@@ -356,6 +371,27 @@ pub fn normalize_params(info: &PluginInfo, input: &Value) -> Result<Map<String, 
     Ok(out)
 }
 
+/// Replaces secret parameter values with [`SECRET_MASK`] for API output.
+pub fn mask_secrets(info: &PluginInfo, params: &mut Map<String, Value>) {
+    for spec in info.params.iter().filter(|p| p.kind == ParamKind::Password) {
+        if let Some(Value::String(v)) = params.get_mut(&spec.name) {
+            if !v.is_empty() {
+                *v = SECRET_MASK.to_string();
+            }
+        }
+    }
+}
+
+/// Restores secrets the client sent back masked (i.e. left unchanged).
+pub fn restore_secrets(info: &PluginInfo, input: &mut Value, stored: &Map<String, Value>) {
+    let Some(obj) = input.as_object_mut() else { return };
+    for spec in info.params.iter().filter(|p| p.kind == ParamKind::Password) {
+        if obj.get(&spec.name).and_then(Value::as_str) == Some(SECRET_MASK) {
+            obj.insert(spec.name.clone(), stored.get(&spec.name).cloned().unwrap_or(Value::Null));
+        }
+    }
+}
+
 /// Registry of all available check plugins.
 pub struct Registry {
     plugins: BTreeMap<String, Arc<dyn CheckPlugin>>,
@@ -371,6 +407,14 @@ impl Registry {
             Arc::new(ntp::Ntp),
             Arc::new(web::Web),
             Arc::new(ssl::SslCertificate),
+            Arc::new(mail::Smtp),
+            Arc::new(mail::Imap),
+            Arc::new(mail::Pop3),
+            Arc::new(database::MySql),
+            Arc::new(database::Postgres),
+            Arc::new(ssh::Ssh),
+            Arc::new(dnszone::DnsZone),
+            Arc::new(proxmox::Proxmox),
         ];
         for p in builtins {
             plugins.insert(p.info().id, p);

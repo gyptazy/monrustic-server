@@ -22,6 +22,16 @@ server: the check scheduler, the REST API and the embedded web interface.
   | `ntp`             | SNTP query: stratum, clock offset, delay                         |
   | `web`             | HTTP/HTTPS: status code, content match, response time, virtual hosts |
   | `ssl_certificate` | Remaining certificate lifetime, optional chain/hostname validation |
+  | `smtp`            | Greeting, EHLO, STARTTLS or implicit TLS (465)                   |
+  | `imap` / `pop3`   | Greeting, STARTTLS/STLS or implicit TLS, optional login          |
+  | `mysql`           | Handshake without credentials, or login, version and optional query |
+  | `postgresql`      | Startup handshake without credentials, or login, version and optional query |
+  | `ssh`             | Banner check; *invert* mode is OK when SSH is **not** reachable  |
+  | `dns_zone`        | SOA queried at every NS: authoritative answers and identical serials |
+  | `proxmox`         | API (token or user/password): cluster quorum and all nodes online |
+
+  Secret parameters (passwords, API token secrets) are never returned by the API;
+  they are shown masked and kept when a service is edited without changing them.
 
 * Script plugins: custom passive checks without recompiling (see below)
 * Check history with charts, status timeline and dashboard
@@ -87,7 +97,7 @@ params:
   - { name: ip_version, label: IP version, type: select, options: [auto, ipv4, ipv6], default: auto }
 ```
 
-* Parameter types: `string`, `number`, `bool`, `select`. The web interface renders the form from them.
+* Parameter types: `string`, `number`, `bool`, `select`, `password` (masked secret). The web interface renders the form from them.
 * Placeholders: `{address}`, `{host}`, `{ip}` (resolved address, honours `ip_version`),
   `{timeout}` and every parameter name.
 * Arguments are passed to the program directly, not through a shell.
