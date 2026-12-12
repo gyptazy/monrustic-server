@@ -207,7 +207,7 @@ fn user_from_api_key(state: &AppState, key: &str) -> Result<CurrentUser, ApiErro
         .optional()?
     };
     let (key_id, key_role, last_used, id, username, display_name) = row.ok_or(ApiError::Unauthorized)?;
-    if last_used.map_or(true, |t| ts - t >= 60) {
+    if last_used.is_none_or(|t| ts - t >= 60) {
         state.db.conn().execute("UPDATE api_keys SET last_used = ?1 WHERE id = ?2", params![ts, key_id])?;
     }
     // A key never grants more than the user currently has.

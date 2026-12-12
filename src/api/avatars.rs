@@ -27,9 +27,11 @@ const MAX_UPLOAD: usize = 1024 * 1024;
 const GRAVATAR_TTL: Duration = Duration::from_secs(3600);
 
 type Image = (String, Vec<u8>);
+/// Fetch time and image (`None`: the address has no Gravatar) by email hash.
+type GravatarCache = HashMap<String, (Instant, Option<Image>)>;
 
 /// Gravatar responses by email hash, including "no Gravatar" answers.
-static GRAVATAR_CACHE: Mutex<Option<HashMap<String, (Instant, Option<Image>)>>> = Mutex::new(None);
+static GRAVATAR_CACHE: Mutex<Option<GravatarCache>> = Mutex::new(None);
 
 pub fn clear_cache() {
     *GRAVATAR_CACHE.lock().unwrap_or_else(|e| e.into_inner()) = None;

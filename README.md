@@ -45,15 +45,54 @@ server: the check scheduler, the REST API and the embedded web interface.
 * Check history with charts, status timeline and dashboard
 * Settings page (port, listeners, agent access, history retention) and an Updates page with a check against the GitHub releases
 
+## Installation from packages
+
+Every [release](https://github.com/gyptazy/monrustic-server/releases) provides packages for x86_64
+and aarch64 and a tarball with the binary. The binaries need glibc 2.28 or newer: Debian 10+,
+Ubuntu 20.04+, RHEL / Rocky / AlmaLinux 8+.
+
+```sh
+apt install ./monrustic-server_0.2.0-1_amd64.deb       # Debian, Ubuntu: installs and starts the server
+dnf install ./monrustic-server-0.2.0-1.x86_64.rpm      # RHEL, Rocky, AlmaLinux, Fedora
+systemctl enable --now monrustic-server                # RPM: start it
+```
+
+The packages create the user `monrustic` and install:
+
+| Path | Content |
+|---|---|
+| `/usr/bin/monrustic-server` | the server |
+| `/etc/monrustic/monrustic.yaml` | configuration (`root:monrustic`, mode 0640; kept on upgrades) |
+| `/etc/monrustic/plugins/` | script plugins |
+| `/var/lib/monrustic-server/` | database |
+| `/usr/lib/systemd/system/monrustic-server.service` | systemd unit |
+
+Upgrades restart a running server. `apt purge` also removes the database.
+
 ## Building
 
 ```sh
 cargo build --release
 ```
 
-The web interface (`web/`) is embedded into the binary at compile time.
+The web interface (`web/`) is embedded into the binary at compile time. Packages are built with
+[cargo-deb](https://github.com/kornelski/cargo-deb) and
+[cargo-generate-rpm](https://github.com/cat-in-136/cargo-generate-rpm) (`cargo deb`,
+`cargo generate-rpm`); see [`.github/workflows/build.yml`](.github/workflows/build.yml).
 
-## Installation
+### Releases
+
+The GitHub workflow tests and builds every push and pull request. Pushing a tag like `v0.2.0`
+builds that version (the version in `Cargo.toml` is set from the tag), installs and starts the
+packages on Debian 12/13, Ubuntu 22.04/24.04, Rocky Linux 8/9 and AlmaLinux 10, and uploads the
+packages, tarballs and `SHA256SUMS` to the GitHub release of the tag (created if it does not exist
+yet):
+
+```sh
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+## Installation without packages
 
 ```sh
 useradd --system --home-dir /opt/monrustic --no-create-home --shell /usr/sbin/nologin monrustic
@@ -104,6 +143,8 @@ interface is no longer reachable, remove them and restart:
 runuser -u monrustic -- /opt/monrustic/bin/monrustic-server --config /opt/monrustic/etc/monrustic.yaml --reset-settings
 systemctl restart monrustic-server
 ```
+
+Installed from a package: `runuser -u monrustic -- monrustic-server --config /etc/monrustic/monrustic.yaml --reset-settings`.
 
 ### Alerting
 
