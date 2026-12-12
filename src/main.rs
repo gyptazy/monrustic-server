@@ -1,3 +1,4 @@
+mod alerting;
 mod api;
 mod auth;
 mod checks;
@@ -40,6 +41,7 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub settings: Arc<SharedSettings>,
     pub listeners: Arc<Listeners>,
+    pub alerts: Arc<alerting::Alerter>,
 }
 
 #[tokio::main]
@@ -71,12 +73,14 @@ async fn main() -> Result<()> {
     );
 
     let settings = Settings::load(&db, &config)?;
+    let alerts = alerting::Alerter::start(db.clone(), config.alerting.sendmail_path.clone())?;
     let state = AppState {
         db,
         plugins,
         settings: Arc::new(SharedSettings::new(settings.clone())),
         config: Arc::new(config),
         listeners: Arc::new(Listeners::default()),
+        alerts,
     };
     scheduler::spawn(state.clone());
 

@@ -461,6 +461,20 @@ const ACTIONS = {
   'map-zoom-in': () => mapZoom(1.25),
   'map-zoom-out': () => mapZoom(0.8),
   'map-fit': () => mapFit(),
+  'webhook-add': () => webhookForm(),
+  'webhook-edit': (el) => webhookForm(Number(el.dataset.i)),
+  'webhook-delete': (el) => {
+    state.webhooks.splice(Number(el.dataset.i), 1);
+    renderWebhooks();
+    toast('Webhook removed - save the alerting settings to apply it');
+  },
+  'webhook-test': (el) => {
+    const w = state.webhooks[Number(el.dataset.i)];
+    if (!w.id) { toast('Save the alerting settings first, then test this webhook', 'error'); return; }
+    return alertTest(w.id, `message to ${w.name}`);
+  },
+  'alert-test-email': () => alertTest('email', 'email'),
+  'alert-log-refresh': () => refreshAlertLog(),
   'realm-add-ldap': () => realmForm('ldap', null),
   'realm-add-oidc': () => realmForm('oidc', null),
   'realm-edit': (el) => { const r = state.realms.find((x) => x.id === el.dataset.id); if (r) realmForm(r.type, r); },
@@ -1325,12 +1339,191 @@ function realmTest(realm) {
   });
 }
 
+/* ---------- Alerting (Settings) ---------- */
+
+const WEBHOOK_KINDS = [
+  ['slack', 'Slack', 'Incoming webhook URL, e.g. https://hooks.slack.com/services/…'],
+  ['discord', 'Discord', 'Channel webhook URL, e.g. https://discord.com/api/webhooks/…'],
+  ['teams', 'Microsoft Teams', 'Workflow ("Post to a channel when a webhook request is received") or incoming webhook URL.'],
+  ['generic', 'Generic JSON', 'Receives the alert as JSON (POST). http:// is allowed for this type.'],
+];
+const webhookKind = (k) => WEBHOOK_KINDS.find(([v]) => v === k) || [k, k, ''];
+
+function webhooksTable(list) {
+  if (!list.length) return '<div class="muted small webhook-empty">No webhooks yet.</div>';
+  return `<div class="table-wrap"><table class="tbl"><thead><tr><th>Name</th><th>Type</th><th class="hide-sm">URL</th><th>Status</th><th></th></tr></thead><tbody>
+    ${list.map((w, i) => `<tr class="${w.enabled ? '' : 'disabled'}">
+      <td class="nowrap"><b>${esc(w.name)}</b></td>
+      <td class="nowrap"><span class="tag">${esc(webhookKind(w.kind)[1])}</span></td>
+      <td class="mono small hide-sm msg">${esc(w.url)}</td>
+      <td>${w.enabled ? '<span class="tag hs-UP">enabled</span>' : '<span class="tag">disabled</span>'}</td>
+      <td><div class="row-actions">
+        ${iconBtn('webhook-test', 'play', 'Send test message', `data-i="${i}"`)}
+        ${iconBtn('webhook-edit', 'edit', 'Edit', `data-i="${i}"`)}
+        ${iconBtn('webhook-delete', 'trash', 'Remove', `data-i="${i}"`, 'btn-danger')}
+      </div></td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+function renderWebhooks() {
+  if ($('#webhooks')) $('#webhooks').innerHTML = webhooksTable(state.webhooks);
+}
+
+function webhookForm(index) {
+  const editing = index !== undefined;
+  const w = editing ? state.webhooks[index] : { id: '', name: '', kind: 'slack', url: '', enabled: true };
+  openModal({
+    title: editing ? `Edit webhook ${w.name}` : 'Add webhook',
+    submitLabel: editing ? 'Apply' : 'Add webhook',
+    body: `
+      <div class="form-row">
+        ${field('Name', textInput('name', w.name, 'required maxlength="64" placeholder="#ops-alerts"'), '', true)}
+        ${field('Type', selectInput('kind', WEBHOOK_KINDS.map(([v, l]) => [v, l]), w.kind))}
+      </div>
+      ${field('Webhook URL', textInput('url', w.url, 'required class="mono"'), '', true)}
+      <div class="help" id="webhook-help">${esc(webhookKind(w.kind)[2])}${editing ? ' The URL is shown shortened; leave it to keep the stored one.' : ''}</div>
+      <div class="section-gap">${checkbox('enabled', 'Enabled', w.enabled)}</div>`,
+    onMount: (f) => f.kind.addEventListener('change', () => { $('#webhook-help').textContent = webhookKind(f.kind.value)[2]; }),
+    onSubmit: async (f) => {
+      if (!f.name.value.trim() || !f.url.value.trim()) throw new Error('Name and URL are required');
+      const updated = { ...w, name: f.name.value.trim(), kind: f.kind.value, url: f.url.value.trim(), enabled: f.enabled.checked };
+      if (editing) state.webhooks[index] = updated; else state.webhooks.push(updated);
+      renderWebhooks();
+      toast('Webhook changed - save the alerting settings to apply it');
+    },
+  });
+}
+
+function alertingForm(a, info) {
+  const e = a.email, ev = a.events;
+  return `
+    <div class="card-body">
+      <div id="alerting-error"></div>
+      ${checkbox('enabled', '<b>Send alerts</b>', a.enabled)}
+      <h3 class="form-section">Alert on</h3>
+      <div class="check-grid">
+        ${checkbox('service_problems', 'Service CRITICAL / UNKNOWN', ev.service_problems)}
+        ${checkbox('service_warnings', 'Service WARNING', ev.service_warnings)}
+        ${checkbox('service_recoveries', 'Service recoveries', ev.service_recoveries)}
+        ${checkbox('host_down', 'Host DOWN', ev.host_down)}
+        ${checkbox('host_unreachable', 'Host UNREACHABLE', ev.host_unreachable)}
+        ${checkbox('host_recoveries', 'Host recoveries', ev.host_recoveries)}
+      </div>
+      ${checkbox('suppress_services_of_down_hosts', 'No service alerts while their host is down or unreachable', ev.suppress_services_of_down_hosts)}
+      ${field('Link URL', textInput('base_url', a.base_url, `placeholder="${esc(location.origin)}"`), 'Address of this web interface, used for links in alerts. Empty: no links.')}
+
+      <h3 class="form-section">Email</h3>
+      ${checkbox('email_enabled', 'Send alerts by email', e.enabled)}
+      <div class="choice-cards section-gap">
+        <label class="choice"><input type="radio" name="transport" value="sendmail" ${e.transport === 'sendmail' ? 'checked' : ''}>
+          <div><div class="t">Local sendmail</div><div class="d">Hands alerts to the local mail server via <span class="mono">${esc(info.sendmail_path)}</span>
+          ${info.sendmail_found ? '' : '<br><span class="text-crit">Not found on this server.</span>'}</div></div></label>
+        <label class="choice"><input type="radio" name="transport" value="smtp" ${e.transport === 'smtp' ? 'checked' : ''}>
+          <div><div class="t">SMTP relay</div><div class="d">Sends through a remote mail server, e.g. your company relay or a mail provider.</div></div></label>
+      </div>
+      <div id="smtp-fields" class="${e.transport === 'smtp' ? '' : 'hidden'}">
+        <div class="form-row-3">
+          ${field('SMTP server', textInput('smtp_host', e.smtp_host, 'placeholder="smtp.example.com"'), '', true)}
+          ${field('Port', `<input class="input" type="number" name="smtp_port" min="1" max="65535" value="${esc(e.smtp_port)}">`)}
+          ${field('Security', selectInput('smtp_security', [['starttls', 'STARTTLS (587)'], ['tls', 'TLS (465)'], ['none', 'None (25)']], e.smtp_security))}
+        </div>
+        <div class="form-row">
+          ${field('Username', textInput('smtp_username', e.smtp_username, 'autocomplete="off"'), 'Empty: no authentication.')}
+          ${field('Password', `<input class="input" type="password" name="smtp_password" value="${esc(e.smtp_password)}" autocomplete="new-password">`)}
+        </div>
+        ${checkbox('smtp_verify_tls', 'Verify the TLS certificate', e.smtp_verify_tls)}
+      </div>
+      <div class="form-row section-gap">
+        ${field('Sender', textInput('from', e.from, 'placeholder="monrustic@example.com"'), '', true)}
+        <div class="field"><label>Recipients</label><textarea class="input mono" name="recipients" rows="3" placeholder="ops@example.com">${esc(e.recipients.join('\n'))}</textarea>
+          <div class="help">One address per line.</div></div>
+      </div>
+      <div class="email-foot">${checkbox('notify_users', 'Also send to every user with an email address', e.notify_users)}
+        ${btn('alert-test-email', 'Send test email', 'play', 'btn-sm')}</div>
+
+      <h3 class="form-section">Webhooks</h3>
+      <div id="webhooks">${webhooksTable(state.webhooks)}</div>
+      <div class="section-gap">${btn('webhook-add', 'Add webhook', 'plus', 'btn-sm')}</div>
+    </div>
+    <div class="card-foot"><div class="grow"></div><button class="btn btn-primary" type="submit">${ICON.check}<span>Save alerting</span></button></div>`;
+}
+
+function collectAlerting(f) {
+  return {
+    enabled: f.enabled.checked,
+    base_url: f.base_url.value.trim(),
+    events: {
+      service_problems: f.service_problems.checked, service_warnings: f.service_warnings.checked, service_recoveries: f.service_recoveries.checked,
+      host_down: f.host_down.checked, host_unreachable: f.host_unreachable.checked, host_recoveries: f.host_recoveries.checked,
+      suppress_services_of_down_hosts: f.suppress_services_of_down_hosts.checked,
+    },
+    email: {
+      enabled: f.email_enabled.checked, transport: f.transport.value, from: f.from.value.trim(),
+      recipients: f.recipients.value.split(/[\s,;]+/).filter(Boolean), notify_users: f.notify_users.checked,
+      smtp_host: f.smtp_host.value.trim(), smtp_port: Number(f.smtp_port.value) || 587, smtp_security: f.smtp_security.value,
+      smtp_username: f.smtp_username.value.trim(), smtp_password: f.smtp_password.value, smtp_verify_tls: f.smtp_verify_tls.checked,
+    },
+    webhooks: state.webhooks,
+  };
+}
+
+async function alertTest(channel, label) {
+  const f = $('#alerting-form');
+  toast(`Sending test ${label}…`);
+  const r = await api('POST', '/api/alerting/test', { settings: collectAlerting(f), channel });
+  toast(r.message, r.ok ? 'ok' : 'error');
+  refreshAlertLog();
+}
+
+function alertLogHtml(rows) {
+  if (!rows.length) return emptyState('No alerts sent yet.');
+  return `<div class="alert-log">${rows.map((r) => `<div class="alert-row">
+    <span class="dot st-${r.ok ? 'OK' : 'CRITICAL'}"></span>
+    <div class="grow"><div class="alert-subject">${esc(r.subject)}</div>
+      <div class="muted small">${esc(r.channel)} · ${ago(r.ts)}${r.ok ? '' : ` · <span class="text-crit">${esc(r.error)}</span>`}</div></div></div>`).join('')}</div>`;
+}
+
+async function refreshAlertLog() {
+  const rows = await api('GET', '/api/alerting/log');
+  if ($('#alert-log')) $('#alert-log').innerHTML = alertLogHtml(rows);
+}
+
+function mountAlerting() {
+  const form = $('#alerting-form');
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'transport') $('#smtp-fields').classList.toggle('hidden', e.target.value !== 'smtp');
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const err = $('#alerting-error');
+    err.innerHTML = '';
+    const submit = $('button[type=submit]', form);
+    submit.disabled = true;
+    try {
+      const saved = await api('PUT', '/api/alerting', collectAlerting(form));
+      state.alerting = saved;
+      state.webhooks = saved.settings.webhooks.map((w) => ({ ...w }));
+      renderWebhooks();
+      toast('Alerting settings saved', 'ok');
+    } catch (ex) {
+      err.innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+      err.scrollIntoView({ block: 'nearest' });
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
 async function viewSettings(_p, _q, refresh) {
   if (refresh) return;
   setCrumbs([['Settings']]);
-  const [data, realmList] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/realms')]);
+  const [data, realmList, alerting, alertLog] = await Promise.all([
+    api('GET', '/api/settings'), api('GET', '/api/realms'), api('GET', '/api/alerting'), api('GET', '/api/alerting/log'),
+  ]);
   state.settingsData = data;
   state.realms = realmList;
+  state.alerting = alerting;
+  state.webhooks = alerting.settings.webhooks.map((w) => ({ ...w }));
   $('#view').innerHTML = `
     ${pageHead('Settings', 'Server settings, applied immediately without a restart')}
     <div class="grid grid-dash">
@@ -1353,7 +1546,18 @@ async function viewSettings(_p, _q, refresh) {
       <div class="card-body api-help muted">Let users sign in with accounts from LDAP, Active Directory or an OpenID Connect provider
         (Keycloak, Entra ID, Authentik, Google, …). The internal user database always stays available.</div>
       <div id="realms">${realmsTable(state.realms)}</div>
+    </div>
+    <div class="grid grid-dash section-gap">
+      <form class="card" id="alerting-form" novalidate>
+        <div class="card-head"><h2>Alerting</h2></div>
+        ${alertingForm(alerting.settings, alerting)}
+      </form>
+      <div class="card">
+        <div class="card-head"><h2>Recent alerts</h2><div class="actions">${iconBtn('alert-log-refresh', 'refresh', 'Refresh')}</div></div>
+        <div id="alert-log">${alertLogHtml(alertLog)}</div>
+      </div>
     </div>`;
+  mountAlerting();
   const form = $('#settings-form');
   form.addEventListener('change', (e) => {
     if (e.target.name === 'listen_mode') $('#custom-listen').classList.toggle('hidden', e.target.value !== 'custom');

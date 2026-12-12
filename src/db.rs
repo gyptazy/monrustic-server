@@ -94,6 +94,29 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used  INTEGER
 );
 
+-- Last alerted state of every host, to detect host state changes.
+CREATE TABLE IF NOT EXISTS host_alert_state (
+    host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    state   TEXT NOT NULL,
+    since   INTEGER NOT NULL
+);
+
+-- Last problem state an alert was sent for, so recoveries are only sent for alerted problems.
+CREATE TABLE IF NOT EXISTS service_alert_state (
+    service_id INTEGER PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+    state      TEXT NOT NULL
+);
+
+-- Delivered (or failed) alerts.
+CREATE TABLE IF NOT EXISTS alert_log (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts      INTEGER NOT NULL,
+    subject TEXT NOT NULL,
+    channel TEXT NOT NULL,
+    ok      INTEGER NOT NULL,
+    error   TEXT NOT NULL DEFAULT ''
+);
+
 -- Settings changed in the web interface (JSON values), overriding the config file.
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,

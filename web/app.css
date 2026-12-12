@@ -395,3 +395,14 @@ img.avatar { object-fit: cover; padding: 0; background: var(--panel-3); flex: no
 .btn-sso { width: 100%; justify-content: center; margin-top: 8px; }
 @media (max-width: 820px) { .form-row-4 { grid-template-columns: 1fr 1fr; } }
 .modal .form-section { margin-top: 20px; }
+
+/* ---------- Alerting ---------- */
+#alerting-form .form-section { margin-top: 22px; }
+.check-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 14px; margin-bottom: 10px; }
+.email-foot { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.webhook-empty { padding: 4px 0; }
+.alert-log { max-height: 720px; overflow: auto; }
+.alert-row { display: flex; gap: 10px; align-items: flex-start; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.alert-row .dot { margin-top: 5px; }
+.alert-subject { font-size: 13px; font-weight: 600; }
+@media (max-width: 820px) { .check-grid { grid-template-columns: 1fr; } }

@@ -11,6 +11,21 @@ pub struct Config {
     pub scheduler: SchedulerConfig,
     pub plugins: PluginConfig,
     pub logging: LoggingConfig,
+    pub alerting: AlertingConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AlertingConfig {
+    /// sendmail binary used for local mail delivery. Only configurable here (not in the web
+    /// interface) so web interface admins cannot make the server run other programs.
+    pub sendmail_path: PathBuf,
+}
+
+impl Default for AlertingConfig {
+    fn default() -> Self {
+        Self { sendmail_path: PathBuf::from("/usr/sbin/sendmail") }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -61,6 +76,7 @@ impl Default for Config {
             scheduler: SchedulerConfig::default(),
             plugins: PluginConfig::default(),
             logging: LoggingConfig::default(),
+            alerting: AlertingConfig::default(),
         }
     }
 }

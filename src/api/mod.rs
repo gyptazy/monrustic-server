@@ -1,6 +1,7 @@
 mod account;
+mod alerting;
 mod avatars;
-mod hosts;
+pub(crate) mod hosts;
 mod realms;
 mod services;
 mod session;
@@ -112,6 +113,9 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/realms", get(realms::public_list))
         .route("/api/auth/oidc/{id}/start", get(realms::oidc_start))
         .route("/api/auth/oidc/{id}/callback", get(realms::oidc_callback))
+        .route("/api/alerting", get(alerting::get).put(alerting::update))
+        .route("/api/alerting/test", post(alerting::test))
+        .route("/api/alerting/log", get(alerting::log))
         .route("/api/realms", get(realms::list).post(realms::create))
         .route("/api/realms/{id}", put(realms::update).delete(realms::delete))
         .route("/api/realms/{id}/test", post(realms::test))

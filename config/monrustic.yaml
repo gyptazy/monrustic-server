@@ -28,6 +28,11 @@ plugins:
   # Directory with custom script based check definitions (*.yaml).
   directory: /opt/monrustic/plugins
 
+alerting:
+  # sendmail compatible binary for the "local sendmail" alert transport. Everything else about
+  # alerting (recipients, SMTP relay, webhooks) is configured under Settings in the web interface.
+  sendmail_path: /usr/sbin/sendmail
+
 logging:
   # error, warn, info, debug or trace (RUST_LOG overrides this).
   level: info

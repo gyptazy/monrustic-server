@@ -99,6 +99,21 @@ impl Settings {
     }
 }
 
+/// Reads a JSON value stored in the settings table.
+pub fn load_json<T: serde::de::DeserializeOwned>(db: &Db, key: &str) -> Result<Option<T>> {
+    let raw: Option<String> =
+        db.conn().query_row("SELECT value FROM settings WHERE key = ?1", params![key], |r| r.get(0)).optional()?;
+    raw.map(|r| serde_json::from_str(&r).with_context(|| format!("parsing stored '{key}' settings"))).transpose()
+}
+
+pub fn save_json<T: Serialize>(db: &Db, key: &str, value: &T) -> Result<()> {
+    db.conn().execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, serde_json::to_string(value)?],
+    )?;
+    Ok(())
+}
+
 /// Settings shared by the API, the scheduler and the listeners.
 pub struct SharedSettings(RwLock<Settings>);
 

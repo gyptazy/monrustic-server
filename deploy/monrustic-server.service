@@ -13,11 +13,12 @@ RestartSec=5
 # Raw sockets for ICMP checks, binding ports below 1024 if configured.
 AmbientCapabilities=CAP_NET_RAW CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
-NoNewPrivileges=true
+# NoNewPrivileges is not set: the "local sendmail" alert transport needs setgid helpers such as
+# Postfix's postdrop. Their mail queues must be writable as well ("-" ignores missing paths).
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/monrustic/data
+ReadWritePaths=/opt/monrustic/data -/var/spool/postfix/maildrop -/var/spool/nullmailer
 
 [Install]
 WantedBy=multi-user.target

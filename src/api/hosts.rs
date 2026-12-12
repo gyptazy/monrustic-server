@@ -183,6 +183,17 @@ fn set_host_parents(conn: &Connection, host_id: i64, parents: &[i64]) -> ApiResu
 
 /// Reachability state of every host: UP, DOWN, UNREACHABLE (down behind failed parents) or PENDING.
 /// ICMP checks decide when a host has any; otherwise all of its services do.
+/// Current reachability state of every host (used by alerting).
+pub(crate) fn all_host_states(conn: &Connection) -> ApiResult<BTreeMap<i64, &'static str>> {
+    let mut parents: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+    let mut stmt = conn.prepare("SELECT host_id, parent_id FROM host_parents")?;
+    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+        let (h, p) = row?;
+        parents.entry(h).or_default().push(p);
+    }
+    host_states(conn, &parents)
+}
+
 fn host_states(conn: &Connection, parents: &BTreeMap<i64, Vec<i64>>) -> ApiResult<BTreeMap<i64, &'static str>> {
     let mut services: BTreeMap<i64, (Vec<String>, Vec<String>)> = BTreeMap::new();
     let mut stmt = conn.prepare("SELECT host_id, check_type, status FROM services WHERE enabled = 1")?;

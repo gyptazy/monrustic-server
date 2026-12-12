@@ -60,11 +60,14 @@ fn claim_due(db: &Db) -> Result<Vec<Job>> {
     Ok(jobs)
 }
 
-pub fn store_result(db: &Db, service_id: i64, result: &CheckResult, duration_ms: f64) -> Result<()> {
+/// Stores a check result; returns the previous status when the status changed.
+pub fn store_result(db: &Db, service_id: i64, result: &CheckResult, duration_ms: f64) -> Result<Option<String>> {
     let ts = now();
     let metrics = serde_json::to_string(&result.metrics)?;
     let status = result.status.as_str();
     let conn = db.conn();
+    let previous: Option<String> =
+        conn.query_row("SELECT status FROM services WHERE id = ?1", params![service_id], |r| r.get(0)).optional()?;
     conn.execute(
         "UPDATE services SET
             last_change = CASE WHEN status <> ?1 THEN ?4 ELSE COALESCE(last_change, ?4) END,
@@ -76,7 +79,7 @@ pub fn store_result(db: &Db, service_id: i64, result: &CheckResult, duration_ms:
         "INSERT INTO check_results (service_id, ts, status, message, duration_ms, metrics) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![service_id, ts, status, result.message, duration_ms, metrics],
     )?;
-    Ok(())
+    Ok(previous.filter(|p| p != status))
 }
 
 /// Executes a single job and stores its result.
@@ -102,7 +105,9 @@ pub async fn run_job(state: &AppState, job: &Job) -> Result<(CheckResult, f64)> 
         result.status.as_str(),
         result.message
     );
-    store_result(&state.db, job.service_id, &result, duration)?;
+    if let Some(previous) = store_result(&state.db, job.service_id, &result, duration)? {
+        state.alerts.service_changed(job.service_id, &previous, result.status.as_str(), &result.message);
+    }
     Ok((result, duration))
 }
 

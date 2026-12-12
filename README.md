@@ -103,6 +103,26 @@ runuser -u monrustic -- /opt/monrustic/bin/monrustic-server --config /opt/monrus
 systemctl restart monrustic-server
 ```
 
+### Alerting
+
+Under **Settings → Alerting** admins choose which state changes trigger alerts and where they go:
+
+* **Email** via the **local sendmail** (default; the binary is set in the config file as
+  `alerting.sendmail_path`, not in the web interface) or a **remote SMTP relay** (STARTTLS, TLS or
+  plain, optional login). Recipients are a list of addresses, optionally plus every user with an
+  email address.
+* **Webhooks** for **Slack**, **Discord**, **Microsoft Teams** (adaptive card, works with Teams
+  workflow webhooks) and **generic JSON**.
+
+Alerts are sent for service problems (CRITICAL/UNKNOWN, optionally WARNING) and recoveries, and for
+hosts going DOWN, UNREACHABLE (off by default) and UP again. While a host is down its services do not
+alert, and recoveries are only sent for problems that were alerted. Each channel has a *test* button,
+and *Recent alerts* shows every delivery with its error, if any.
+
+The local sendmail needs to write into the mail queue; the provided systemd unit therefore does not
+set `NoNewPrivileges` (Postfix uses the setgid `postdrop`) and makes `/var/spool/postfix/maildrop`
+and `/var/spool/nullmailer` writable.
+
 ### Authentication realms (LDAP / Active Directory, OpenID Connect)
 
 Under **Settings → Authentication realms** admins add external sign-in sources. The internal user
@@ -171,6 +191,7 @@ password, the profile or API keys.
 | `/api/check-types`, `/api/check-types/reload` | check plugins |
 | `/api/users`, `/api/users/{id}`, `/api/usergroups`, `/api/usergroups/{id}` | user management (admin) |
 | `/api/settings` | runtime settings (admin) |
+| `/api/alerting`, `/api/alerting/test`, `/api/alerting/log` | alerting settings, test messages, delivery log (admin) |
 | `/api/realms`, `/api/realms/{id}`, `/api/realms/{id}/test` | authentication realms (admin) |
 | `/api/auth/realms`, `/api/auth/oidc/{id}/start`, `/api/auth/oidc/{id}/callback` | login page and OpenID Connect sign-in |
 | `/api/about`, `/api/update-check` | version, project information, check for a newer GitHub release |
