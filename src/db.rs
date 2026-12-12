@@ -94,6 +94,34 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used  INTEGER
 );
 
+-- Acknowledged problems (one per host or service), removed when the state changes.
+CREATE TABLE IF NOT EXISTS acknowledgements (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_id    INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    service_id INTEGER REFERENCES services(id) ON DELETE CASCADE,
+    state      TEXT NOT NULL,
+    author     TEXT NOT NULL,
+    comment    TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    CHECK ((host_id IS NULL) <> (service_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS acknowledgements_host ON acknowledgements (host_id) WHERE host_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS acknowledgements_service ON acknowledgements (service_id) WHERE service_id IS NOT NULL;
+
+-- Planned downtimes of hosts (including their services) or single services.
+CREATE TABLE IF NOT EXISTS downtimes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_id    INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    service_id INTEGER REFERENCES services(id) ON DELETE CASCADE,
+    start_ts   INTEGER NOT NULL,
+    end_ts     INTEGER NOT NULL,
+    author     TEXT NOT NULL,
+    comment    TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    CHECK ((host_id IS NULL) <> (service_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS downtimes_end ON downtimes (end_ts);
+
 -- Last alerted state of every host, to detect host state changes.
 CREATE TABLE IF NOT EXISTS host_alert_state (
     host_id INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,

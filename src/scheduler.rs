@@ -119,6 +119,7 @@ pub fn housekeeping(db: &Db, retention_days: i64) -> Result<()> {
         params![ts - retention_days.max(1) * 86400],
     )?;
     conn.execute("DELETE FROM sessions WHERE expires_at < ?1", params![ts])?;
+    conn.execute("DELETE FROM downtimes WHERE end_ts < ?1", params![ts - retention_days.max(1) * 86400])?;
     if deleted > 0 {
         tracing::info!("housekeeping: removed {deleted} old check results");
     }

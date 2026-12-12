@@ -100,6 +100,8 @@ const ICON = {
   settings: I('<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>'),
   download: I('<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>'),
   external: I('<path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/>'),
+  ack: I('<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>'),
+  clock: I('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   copy: I('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
 };
 
@@ -121,6 +123,15 @@ function renderUserChip() {
   chip.innerHTML = `${avatar(state.me)}<span class="hide-sm">${esc(state.me.display_name || state.me.username)}</span>`;
   if (dd) chip.appendChild(dd);
 }
+
+/** Small markers for acknowledged problems and downtimes (x = service or host with ack/downtime). */
+function handledMarks(x) {
+  let out = '';
+  if (x.ack) out += `<span class="mark mark-ack" title="Acknowledged by ${esc(x.ack.author)}: ${esc(x.ack.comment)}">${ICON.ack}</span>`;
+  if (x.downtime) out += `<span class="mark mark-dt" title="In downtime${x.downtime.via === 'host' ? ' (host)' : ''} until ${esc(fmtTime(x.downtime.end_ts))}: ${esc(x.downtime.comment)}">${ICON.clock}</span>`;
+  return out;
+}
+const isProblem = (st) => ['WARNING', 'CRITICAL', 'UNKNOWN'].includes(st);
 
 const hostStateTag = (st) => `<span class="tag hs-${esc(st)}">${esc(st)}</span>`;
 const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`;
@@ -227,6 +238,7 @@ const NAV = [
   { href: '#/hostgroups', label: 'Host Groups', icon: 'layers', match: /^\/hostgroups/ },
   { href: '#/services', label: 'Services', icon: 'activity', match: /^\/services/, problems: true },
   { href: '#/map', label: 'Map', icon: 'map', match: /^\/map/ },
+  { href: '#/downtimes', label: 'Downtimes', icon: 'clock', match: /^\/downtimes/ },
   { section: 'Configuration' },
   { href: '#/plugins', label: 'Check Plugins', icon: 'puzzle', match: /^\/plugins/ },
   { href: '#/users', label: 'Users', icon: 'user', match: /^\/users/, admin: true },
@@ -309,6 +321,7 @@ const ROUTES = [
   [/^\/services$/, viewServices],
   [/^\/services\/(\d+)$/, viewService],
   [/^\/map$/, viewMap],
+  [/^\/downtimes$/, viewDowntimes],
   [/^\/plugins$/, viewPlugins],
   [/^\/users$/, viewUsers],
   [/^\/usergroups$/, viewUserGroups],
@@ -363,7 +376,7 @@ function autoRefresh() {
 
 async function updateProblemCount() {
   try {
-    const crit = await api('GET', '/api/services?status=CRITICAL');
+    const crit = (await api('GET', '/api/services?status=CRITICAL')).filter((x) => !x.handled);
     const el = $('#nav-problems');
     if (el) {
       el.textContent = crit.length;
@@ -461,6 +474,20 @@ const ACTIONS = {
   'map-zoom-in': () => mapZoom(1.25),
   'map-zoom-out': () => mapZoom(0.8),
   'map-fit': () => mapFit(),
+  'service-ack': (el) => ackForm('service', el.dataset.id, el.dataset.name),
+  'host-ack': (el) => ackForm('host', el.dataset.id, el.dataset.name),
+  'ack-remove': async (el) => {
+    await api('DELETE', `/api/${el.dataset.kind}s/${el.dataset.id}/acknowledge`);
+    toast('Acknowledgement removed', 'ok');
+    render(true);
+  },
+  'downtime-add': (el) => downtimeForm(el.dataset.host ? { host_id: Number(el.dataset.host), name: el.dataset.name }
+    : el.dataset.service ? { service_id: Number(el.dataset.service), name: el.dataset.name } : null),
+  'downtime-delete': (el) => confirmDialog('Remove downtime', `Remove the downtime for <b>${esc(el.dataset.name)}</b>? Alerts are sent again right away.`, async () => {
+    await api('DELETE', `/api/downtimes/${el.dataset.id}`);
+    toast('Downtime removed', 'ok');
+    render(true);
+  }, 'Remove'),
   'webhook-add': () => webhookForm(),
   'webhook-edit': (el) => webhookForm(Number(el.dataset.i)),
   'webhook-delete': (el) => {
@@ -650,11 +677,11 @@ async function viewDashboard() {
     `<div class="tile ${cls}" data-act="nav" data-href="${href}"><div class="label">${label}</div><div class="value ${value ? '' : 'zero'}">${value}</div></div>`;
   const problems = s.problems.length
     ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>State</th><th>Host</th><th>Service</th><th>Message</th><th class="hide-sm">Since</th></tr></thead><tbody>
-        ${s.problems.map((p) => `<tr>
-          <td>${badge(p.status)}</td>
-          <td><a href="#/hosts/${p.host_id}">${esc(p.host_name)}</a></td>
-          <td><a href="#/services/${p.id}">${esc(p.name)}</a></td>
-          <td class="msg" title="${esc(p.message)}">${esc(p.message)}</td>
+        ${s.problems.map((p) => `<tr class="${p.handled ? 'handled' : ''}">
+          <td class="nowrap">${badge(p.status)}${handledMarks(p)}</td>
+          <td class="nowrap"><a href="#/hosts/${p.host_id}">${esc(p.host_name)}</a></td>
+          <td class="nowrap"><a href="#/services/${p.id}">${esc(p.name)}</a></td>
+          <td class="msg msg-fill" title="${esc(p.message)}">${esc(p.message)}</td>
           <td class="nowrap muted hide-sm" title="${fmtTime(p.last_change)}">${ago(p.last_change)}</td></tr>`).join('')}
       </tbody></table></div>`
     : `<div class="empty">${ICON.check}All monitored services are fine.</div>`;
@@ -676,7 +703,7 @@ async function viewDashboard() {
     </div>
     <div class="grid grid-dash section-gap">
       <div class="card">
-        <div class="card-head"><h2>Current problems</h2><span class="muted">${s.problems.length}</span></div>
+        <div class="card-head"><h2>Current problems</h2><span class="muted">${s.problems.filter((p) => !p.handled).length} unhandled${s.problems.some((p) => p.handled) ? ` · ${s.problems.filter((p) => p.handled).length} handled` : ''}</span></div>
         ${problems}
       </div>
       <div>
@@ -806,8 +833,8 @@ function servicesTable(services, showHost) {
     ${services.map((s) => {
       const plugin = state.plugins.find((p) => p.id === s.check_type);
       const passive = s.host_monitoring === 'passive';
-      return `<tr class="${s.enabled ? '' : 'disabled'}">
-        <td>${badge(s.status)}</td>
+      return `<tr class="${s.enabled ? '' : 'disabled'} ${s.handled && isProblem(s.status) ? 'handled' : ''}">
+        <td class="nowrap">${badge(s.status)}${handledMarks(s)}</td>
         ${showHost ? `<td class="nowrap"><a href="#/hosts/${s.host_id}">${esc(s.host_name)}</a></td>` : ''}
         <td class="nowrap"><a href="#/services/${s.id}"><b>${esc(s.name)}</b></a></td>
         <td class="hide-sm nowrap"><span class="tag">${esc(plugin ? plugin.name : s.check_type)}</span></td>
@@ -815,6 +842,7 @@ function servicesTable(services, showHost) {
         <td class="nowrap muted hide-sm" title="${fmtTime(s.last_check)}">${ago(s.last_check)}</td>
         <td class="nowrap muted hide-sm">${dur(s.interval_s)}</td>
         <td><div class="row-actions">
+          ${canEdit() && isProblem(s.status) && !s.ack ? iconBtn('service-ack', 'ack', 'Acknowledge', `data-id="${s.id}" data-name="${esc(s.host_name)} / ${esc(s.name)}"`) : ''}
           ${canEdit() && passive && s.enabled ? iconBtn('service-run', 'refresh', 'Run check now', `data-id="${s.id}"`) : ''}
           ${canEdit() ? iconBtn('service-edit', 'edit', 'Edit', `data-id="${s.id}"`) + iconBtn('service-delete', 'trash', 'Delete', `data-id="${s.id}" data-name="${esc(s.name)}"`, 'btn-danger') : ''}
         </div></td></tr>`;
@@ -841,8 +869,12 @@ async function viewHost([id]) {
   $('#view').innerHTML = `
     <div class="page-head">
       <div class="detail-head"><div class="title">${dot(h.status)}${osIcon(h.os_type, 30)}<h1>${esc(h.name)}</h1></div>${hostStateTag(h.host_state)}${modeTag(h.monitoring)}${h.enabled ? '' : '<span class="tag">disabled</span>'}</div>
-      <div class="actions">${canEdit() ? btn('host-edit', 'Edit', 'edit', '', `data-id="${h.id}"`) + btn('host-delete', 'Delete', 'trash', 'btn-danger', `data-id="${h.id}" data-name="${esc(h.name)}"`) : ''}</div>
+      <div class="actions">
+        ${canEdit() && ['DOWN', 'UNREACHABLE'].includes(h.host_state) && !h.ack ? btn('host-ack', 'Acknowledge', 'ack', '', `data-id="${h.id}" data-name="${esc(h.name)}"`) : ''}
+        ${canEdit() ? btn('downtime-add', 'Downtime', 'clock', '', `data-host="${h.id}" data-name="${esc(h.name)}"`) : ''}
+        ${canEdit() ? btn('host-edit', 'Edit', 'edit', '', `data-id="${h.id}"`) + btn('host-delete', 'Delete', 'trash', 'btn-danger', `data-id="${h.id}" data-name="${esc(h.name)}"`) : ''}</div>
     </div>
+    ${handledBoxes(h, 'host')}
     <div class="grid grid-2">
       <div class="card"><div class="card-body">
         <dl class="kv">
@@ -1669,6 +1701,128 @@ async function viewUpdates(_p, _q, refresh) {
 }
 
 /* ======================================================================
+ * Acknowledgements and downtimes
+ * ==================================================================== */
+
+/** Info boxes on host and service pages for an acknowledgement or a running downtime. */
+function handledBoxes(x, kind) {
+  let out = '';
+  if (x.ack) {
+    out += `<div class="handled-box ack"><span class="icon">${ICON.ack}</span><div class="grow">
+      <b>Acknowledged</b> by ${esc(x.ack.author)} · ${ago(x.ack.created_at)}<div class="comment">${esc(x.ack.comment)}</div>
+      <div class="muted small">Removed automatically when the state changes.</div></div>
+      ${canEdit() ? btn('ack-remove', 'Remove', 'x', 'btn-sm btn-ghost', `data-kind="${kind}" data-id="${x.id}"`) : ''}</div>`;
+  }
+  if (x.downtime) {
+    out += `<div class="handled-box dt"><span class="icon">${ICON.clock}</span><div class="grow">
+      <b>In downtime${x.downtime.via === 'host' ? ' (scheduled for the host)' : ''}</b> until ${esc(fmtTime(x.downtime.end_ts))} · by ${esc(x.downtime.author)}
+      <div class="comment">${esc(x.downtime.comment)}</div><div class="muted small">Checks keep running; no alerts are sent.</div></div>
+      ${canEdit() ? btn('downtime-delete', 'End now', 'x', 'btn-sm btn-ghost', `data-id="${x.downtime.id}" data-name="${esc(x.name)}"`) : ''}</div>`;
+  }
+  return out ? `<div class="section-gap handled-boxes">${out}</div>` : '';
+}
+
+function ackForm(kind, id, name) {
+  openModal({
+    title: `Acknowledge ${name}`,
+    submitLabel: 'Acknowledge',
+    body: `
+      ${field('Comment', '<textarea class="input" name="comment" rows="3" maxlength="1000" required placeholder="Looking into it, disk replacement ordered…"></textarea>', '', true)}
+      <div class="help">Marks the problem as known and handled. The acknowledgement is removed automatically when the state
+        changes (recovery or a different problem).${state.me.role === 'admin' ? ' Alert channels are informed if enabled under Settings → Alerting.' : ''}</div>`,
+    onSubmit: async (f) => {
+      await api('POST', `/api/${kind}s/${id}/acknowledge`, { comment: f.comment.value });
+      toast('Problem acknowledged', 'ok');
+      render(true);
+    },
+  });
+}
+
+/** Value for <input type="datetime-local"> in local time. */
+function toLocalInput(ts) {
+  const d = new Date(ts * 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const DOWNTIME_DURATIONS = [[1800, '30 minutes'], [3600, '1 hour'], [7200, '2 hours'], [14400, '4 hours'], [28800, '8 hours'], [86400, '1 day'], [259200, '3 days'], [604800, '1 week'], ['custom', 'Until a date…']];
+
+async function downtimeForm(target) {
+  let picker = '';
+  if (!target) {
+    const [hosts, services] = await Promise.all([api('GET', '/api/hosts'), api('GET', '/api/services')]);
+    picker = `
+      <div class="form-row">
+        ${field('For', selectInput('kind', [['host', 'A host and its services'], ['service', 'A single service']], 'host'))}
+        <div class="field" id="dt-host">${'<label>Host</label>' + selectInput('host_id', hosts.map((h) => [h.id, h.name]), '')}</div>
+        <div class="field hidden" id="dt-service">${'<label>Service</label>' + selectInput('service_id', services.map((x) => [x.id, `${x.host_name} / ${x.name}`]), '')}</div>
+      </div>`;
+  }
+  const now = Math.floor(Date.now() / 1000);
+  openModal({
+    title: target ? `Schedule downtime for ${target.name}` : 'Schedule downtime',
+    submitLabel: 'Schedule',
+    body: `
+      ${picker}
+      ${target && target.host_id ? '<div class="help">Covers the host and all of its services.</div>' : ''}
+      <div class="form-row ${target && target.host_id ? 'section-gap' : ''}">
+        ${field('Start', `<input class="input" type="datetime-local" name="start" value="${toLocalInput(now)}" required>`)}
+        ${field('Duration', selectInput('duration', DOWNTIME_DURATIONS, 3600))}
+      </div>
+      <div class="field hidden" id="dt-end"><label>End</label><input class="input" type="datetime-local" name="end" value="${toLocalInput(now + 86400)}"></div>
+      ${field('Comment', '<textarea class="input" name="comment" rows="2" maxlength="1000" required placeholder="Kernel update and reboot"></textarea>', '', true)}
+      <div class="help">Checks keep running during the downtime, but no alerts are sent and problems count as handled.</div>`,
+    onMount: (f) => {
+      f.duration.addEventListener('change', () => $('#dt-end').classList.toggle('hidden', f.duration.value !== 'custom'));
+      f.kind?.addEventListener('change', () => {
+        $('#dt-host').classList.toggle('hidden', f.kind.value !== 'host');
+        $('#dt-service').classList.toggle('hidden', f.kind.value !== 'service');
+      });
+    },
+    onSubmit: async (f) => {
+      const start = Math.floor(new Date(f.start.value).getTime() / 1000);
+      if (!start) throw new Error('Enter a valid start time');
+      const end = f.duration.value === 'custom' ? Math.floor(new Date(f.end.value).getTime() / 1000) : start + Number(f.duration.value);
+      if (!end) throw new Error('Enter a valid end time');
+      const body = { start_ts: start, end_ts: end, comment: f.comment.value };
+      if (target) Object.assign(body, target.host_id ? { host_id: target.host_id } : { service_id: target.service_id });
+      else if (f.kind.value === 'host') body.host_id = Number(f.host_id.value);
+      else body.service_id = Number(f.service_id.value);
+      await api('POST', '/api/downtimes', body);
+      toast(start > Date.now() / 1000 + 60 ? 'Downtime scheduled' : 'Downtime started', 'ok');
+      render(true);
+    },
+  });
+}
+
+async function viewDowntimes(_p, _q, refresh) {
+  const list = await api('GET', '/api/downtimes?past=true');
+  setCrumbs([['Downtimes']]);
+  const rank = { active: 0, scheduled: 1, ended: 2 };
+  list.sort((a, b) => rank[a.status] - rank[b.status] || a.start_ts - b.start_ts);
+  const table = list.length
+    ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Status</th><th>For</th><th>From</th><th>Until</th><th class="hide-sm">Comment</th><th class="hide-sm">By</th><th></th></tr></thead><tbody>
+      ${list.map((d) => {
+        const name = d.service_name ? `${d.host_name} / ${d.service_name}` : d.host_name;
+        return `<tr class="${d.status === 'ended' ? 'disabled' : ''}">
+          <td><span class="tag dt-${d.status}">${d.status}</span></td>
+          <td class="nowrap">${d.service_id ? `<a href="#/services/${d.service_id}">${esc(name)}</a>` : `<a href="#/hosts/${d.host_id}">${esc(name)}</a> <span class="muted small">+ services</span>`}</td>
+          <td class="nowrap muted">${fmtTime(d.start_ts)}</td>
+          <td class="nowrap">${fmtTime(d.end_ts)}${d.status === 'active' ? ` <span class="muted small">(${ago(d.end_ts)})</span>` : ''}</td>
+          <td class="msg hide-sm" title="${esc(d.comment)}">${esc(d.comment)}</td>
+          <td class="nowrap muted hide-sm">${esc(d.author)}</td>
+          <td><div class="row-actions">${canEdit() && d.status !== 'ended' ? iconBtn('downtime-delete', 'trash', d.status === 'active' ? 'End now' : 'Remove', `data-id="${d.id}" data-name="${esc(name)}"`, 'btn-danger') : ''}</div></td></tr>`;
+      }).join('')}
+      </tbody></table></div>`
+    : emptyState('No downtimes. Schedule one before planned maintenance to avoid alerts.');
+  if (refresh && $('#downtime-table')) { $('#downtime-table').innerHTML = table; return; }
+  $('#view').innerHTML = `
+    ${pageHead('Downtimes', 'Planned maintenance: checks keep running, alerts are paused', canEdit() ? btn('downtime-add', 'Schedule downtime', 'plus', 'btn-primary') : '')}
+    <div class="card"><div id="downtime-table">${table}</div>
+      <div class="map-help">Active and scheduled downtimes, and downtimes that ended in the last 7 days.</div></div>`;
+}
+
+/* ======================================================================
  * Services
  * ==================================================================== */
 
@@ -1877,13 +2031,16 @@ async function viewService([id]) {
 
   $('#view').innerHTML = `
     <div class="page-head">
-      <div><div class="detail-head"><div class="title"><h1>${esc(s.name)}</h1></div>${badge(s.status)}</div>
+      <div><div class="detail-head"><div class="title"><h1>${esc(s.name)}</h1></div>${badge(s.status)}${handledMarks(s)}</div>
         <div class="sub muted">on <a href="#/hosts/${s.host_id}">${esc(s.host_name)}</a> · ${esc(plugin ? plugin.name : s.check_type)}</div></div>
       <div class="actions">
+        ${canEdit() && isProblem(s.status) && !s.ack ? btn('service-ack', 'Acknowledge', 'ack', '', `data-id="${s.id}" data-name="${esc(s.host_name)} / ${esc(s.name)}"`) : ''}
+        ${canEdit() ? btn('downtime-add', 'Downtime', 'clock', '', `data-service="${s.id}" data-name="${esc(s.host_name)} / ${esc(s.name)}"`) : ''}
         ${canEdit() && passive && s.enabled ? btn('service-run', 'Run now', 'refresh', 'btn-primary', `data-id="${s.id}"`) : ''}
         ${canEdit() ? btn('service-edit', 'Edit', 'edit', '', `data-id="${s.id}"`) + btn('service-delete', 'Delete', 'trash', 'btn-danger', `data-id="${s.id}" data-name="${esc(s.name)}"`) : ''}
       </div>
     </div>
+    ${handledBoxes(s, 'service')}
     <div class="grid grid-2">
       <div class="card"><div class="card-head"><h2>Status</h2></div><div class="card-body">
         <dl class="kv">

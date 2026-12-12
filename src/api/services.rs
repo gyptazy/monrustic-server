@@ -11,6 +11,7 @@ use crate::{
     auth::{CurrentUser, Role},
     checks::{mask_secrets, normalize_params, restore_secrets, Registry},
     db::now,
+    handling::Handling,
     scheduler, AppState,
 };
 
@@ -65,7 +66,14 @@ fn load_services(reg: &Registry, conn: &Connection, id: Option<i64>, host_id: Op
         }))
     })?;
     let mut out: Vec<Value> = rows.collect::<rusqlite::Result<_>>()?;
+    let handling = Handling::load(conn)?;
     for svc in &mut out {
+        let (sid, hid) = (svc["id"].as_i64().unwrap_or(0), svc["host_id"].as_i64().unwrap_or(0));
+        let ack = handling.service_ack(sid).cloned();
+        let downtime = handling.service_downtime(sid, hid);
+        svc["handled"] = json!(ack.is_some() || downtime.is_some());
+        svc["ack"] = json!(ack);
+        svc["downtime"] = json!(downtime);
         let plugin = svc["check_type"].as_str().and_then(|t| reg.get(t));
         if let (Some(plugin), Some(params)) = (plugin, svc["params"].as_object_mut()) {
             mask_secrets(&plugin.info(), params);

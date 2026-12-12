@@ -241,9 +241,19 @@ pub async fn summary(State(state): State<AppState>, _user: CurrentUser) -> ApiRe
                 "host_name": r.get::<_, String>(7)?,
             }))
         })?;
+        let handling = crate::handling::Handling::load(&conn)?;
         for r in rows {
-            problems.push(r?);
+            let mut p = r?;
+            let (sid, hid) = (p["id"].as_i64().unwrap_or(0), p["host_id"].as_i64().unwrap_or(0));
+            let ack = handling.service_ack(sid).cloned();
+            let downtime = handling.service_downtime(sid, hid);
+            p["handled"] = json!(ack.is_some() || downtime.is_some());
+            p["ack"] = json!(ack);
+            p["downtime"] = json!(downtime);
+            problems.push(p);
         }
+        // Unhandled problems first.
+        problems.sort_by_key(|p| p["handled"].as_bool().unwrap_or(false));
     }
 
     Ok(Json(json!({

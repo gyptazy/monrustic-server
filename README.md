@@ -123,6 +123,15 @@ The local sendmail needs to write into the mail queue; the provided systemd unit
 set `NoNewPrivileges` (Postfix uses the setgid `postdrop`) and makes `/var/spool/postfix/maildrop`
 and `/var/spool/nullmailer` writable.
 
+### Acknowledgements and downtimes
+
+* **Acknowledge** a service problem or a DOWN/UNREACHABLE host with a comment (editors and admins).
+  It is shown with the problem, counts as handled (dashboard, problem counter) and is removed
+  automatically when the state changes. Alert channels are informed (can be turned off).
+* **Downtimes** pause alerts for a host (including its services) or a single service for a planned
+  period, now or in the future. Checks keep running; problems during a downtime count as handled
+  and neither they nor their recovery are alerted. All downtimes are listed on the *Downtimes* page.
+
 ### Authentication realms (LDAP / Active Directory, OpenID Connect)
 
 Under **Settings → Authentication realms** admins add external sign-in sources. The internal user
@@ -191,6 +200,8 @@ password, the profile or API keys.
 | `/api/check-types`, `/api/check-types/reload` | check plugins |
 | `/api/users`, `/api/users/{id}`, `/api/usergroups`, `/api/usergroups/{id}` | user management (admin) |
 | `/api/settings` | runtime settings (admin) |
+| `/api/services/{id}/acknowledge`, `/api/hosts/{id}/acknowledge` | acknowledge (POST with comment) / remove (DELETE) |
+| `/api/downtimes`, `/api/downtimes/{id}` | list, schedule, remove downtimes |
 | `/api/alerting`, `/api/alerting/test`, `/api/alerting/log` | alerting settings, test messages, delivery log (admin) |
 | `/api/realms`, `/api/realms/{id}`, `/api/realms/{id}/test` | authentication realms (admin) |
 | `/api/auth/realms`, `/api/auth/oidc/{id}/start`, `/api/auth/oidc/{id}/callback` | login page and OpenID Connect sign-in |

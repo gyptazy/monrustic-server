@@ -40,6 +40,8 @@ pub struct Events {
     pub host_down: bool,
     pub host_unreachable: bool,
     pub host_recoveries: bool,
+    /// Tell the channels when someone acknowledges a problem.
+    pub acknowledgements: bool,
     /// No service alerts while their host is DOWN or UNREACHABLE (the host alert covers it).
     pub suppress_services_of_down_hosts: bool,
 }
@@ -53,6 +55,7 @@ impl Default for Events {
             host_down: true,
             host_unreachable: false,
             host_recoveries: true,
+            acknowledgements: true,
             suppress_services_of_down_hosts: true,
         }
     }
@@ -235,6 +238,8 @@ pub struct Event {
     pub previous: String,
     pub message: String,
     pub ts: i64,
+    /// Set for acknowledgement notifications; `message` then holds the comment.
+    pub acknowledged_by: Option<String>,
     #[serde(skip)]
     pub test: bool,
 }
@@ -247,6 +252,8 @@ impl Event {
     fn headline(&self) -> String {
         let prefix = if self.test {
             "TEST"
+        } else if self.acknowledged_by.is_some() {
+            "ACKNOWLEDGED"
         } else if self.is_recovery() {
             "RECOVERY"
         } else {
@@ -290,6 +297,9 @@ impl Event {
         }
         f.push(("State", if self.previous.is_empty() { self.state.clone() } else { format!("{} (was {})", self.state, self.previous) }));
         f.push(("Time", self.time()));
+        if let Some(by) = &self.acknowledged_by {
+            f.push(("Ack by", by.clone()));
+        }
         f
     }
 
@@ -299,7 +309,8 @@ impl Event {
             body.push_str(&format!("{:<9}{v}\n", format!("{k}:")));
         }
         if !self.message.is_empty() {
-            body.push_str(&format!("Info:    {}\n", self.message));
+            let label = if self.acknowledged_by.is_some() { "Comment:" } else { "Info:" };
+            body.push_str(&format!("{label:<9}{}\n", self.message));
         }
         if let Some(link) = self.link(base) {
             body.push_str(&format!("Link:    {link}\n"));
@@ -408,8 +419,9 @@ impl Alerter {
                  ON CONFLICT(host_id) DO UPDATE SET state = excluded.state, since = excluded.since",
                 params![host_id, st, ts],
             )?;
+            crate::handling::clear_stale_host_ack(&conn, *host_id, st)?;
             let old = old.unwrap_or_else(|| "PENDING".into());
-            if host_event_wanted(&settings.events, &old, st) {
+            if host_event_wanted(&settings.events, &old, st) && !crate::handling::host_in_downtime(&conn, *host_id)? {
                 host_events.push((*host_id, old, st.to_string()));
             }
         }
@@ -434,11 +446,16 @@ impl Alerter {
                 previous: old,
                 message: String::new(),
                 ts,
+                acknowledged_by: None,
                 test: false,
             });
         }
         let Some((host_id, host_name, host_address, service_name, enabled)) = host_of_service else { return Ok(()) };
-        if !enabled || previous == state {
+        if previous == state {
+            return Ok(());
+        }
+        crate::handling::clear_stale_service_ack(&conn, service_id, state)?;
+        if !enabled {
             return Ok(());
         }
         let alerted: Option<String> =
@@ -455,6 +472,10 @@ impl Alerter {
             }
             let host_state = states.get(&host_id).copied().unwrap_or("PENDING");
             if settings.events.suppress_services_of_down_hosts && matches!(host_state, "DOWN" | "UNREACHABLE") {
+                return Ok(());
+            }
+            // Planned work: no alert, and therefore no recovery alert later either.
+            if crate::handling::service_in_downtime(&conn, service_id, host_id)? {
                 return Ok(());
             }
             conn.execute(
@@ -474,9 +495,42 @@ impl Alerter {
             previous: previous.into(),
             message: message.into(),
             ts,
+            acknowledged_by: None,
             test: false,
         });
         Ok(())
+    }
+
+    /// Queues an acknowledgement notification for a host (`service_id` None) or service.
+    pub fn acknowledged(&self, host_id: i64, service_id: Option<i64>, state: &str, author: &str, comment: &str) {
+        let settings = self.settings();
+        if !settings.events.acknowledgements {
+            return;
+        }
+        let row: Option<(String, String, String)> = {
+            let conn = self.db.conn();
+            conn.query_row(
+                "SELECT h.name, h.address, COALESCE((SELECT name FROM services WHERE id = ?2), '') FROM hosts h WHERE h.id = ?1",
+                params![host_id, service_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok()
+        };
+        let Some((host_name, host_address, service_name)) = row else { return };
+        self.enqueue(Event {
+            kind: if service_id.is_some() { "service" } else { "host" },
+            host_id,
+            host_name,
+            host_address,
+            service_id,
+            service_name,
+            state: state.into(),
+            previous: String::new(),
+            message: comment.into(),
+            ts: now(),
+            acknowledged_by: Some(author.into()),
+            test: false,
+        });
     }
 
     fn log(&self, subject: &str, channel: &str, result: &Result<()>) {
@@ -581,6 +635,7 @@ impl Alerter {
             previous: String::new(),
             message: "This is a test alert sent from the Monrustic settings page.".into(),
             ts: now(),
+            acknowledged_by: None,
             test: true,
         };
         let subject = event.headline();
@@ -724,6 +779,7 @@ mod tests {
             previous: previous.into(),
             message: "connection refused".into(),
             ts: 1_800_000_000,
+            acknowledged_by: None,
             test: false,
         }
     }
@@ -757,6 +813,10 @@ mod tests {
         assert_eq!(discord["embeds"][0]["url"], "https://x/#/services/7");
         let teams = webhook_payload("teams", &p, "");
         assert_eq!(teams["attachments"][0]["content"]["type"], "AdaptiveCard");
+        let ack = Event { acknowledged_by: Some("alice".into()), message: "rebooting".into(), ..p.clone() };
+        assert_eq!(ack.headline(), "ACKNOWLEDGED: web01 / HTTPS is CRITICAL");
+        let body = ack.email_body("");
+        assert!(body.contains("Ack by:  alice") && body.contains("Comment: rebooting"), "{body}");
     }
 
     #[test]

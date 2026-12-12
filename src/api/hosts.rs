@@ -317,6 +317,7 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
         }
     }
     let states = host_states(conn, &parents)?;
+    let handling = crate::handling::Handling::load(conn)?;
     let refs = |ids: Option<&Vec<i64>>| -> Value {
         let mut list: Vec<(&String, i64)> = ids.into_iter().flatten().filter_map(|i| names.get(i).map(|n| (n, *i))).collect();
         list.sort_by_key(|(n, _)| n.to_lowercase());
@@ -339,6 +340,8 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
             obj.insert("counts".into(), json!(c));
             obj.insert("groups".into(), json!(groups.remove(&id).unwrap_or_default()));
             obj.insert("host_state".into(), json!(states.get(&id).copied().unwrap_or("PENDING")));
+            obj.insert("ack".into(), json!(handling.host_ack(id)));
+            obj.insert("downtime".into(), json!(handling.host_downtime(id)));
             obj.insert("parents".into(), refs(parents.get(&id)));
             obj.insert("children".into(), refs(children.get(&id)));
             v

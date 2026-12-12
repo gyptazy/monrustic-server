@@ -4,6 +4,7 @@ mod auth;
 mod checks;
 mod config;
 mod db;
+mod handling;
 mod realms;
 mod scheduler;
 mod settings;

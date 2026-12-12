@@ -1,6 +1,7 @@
 mod account;
 mod alerting;
 mod avatars;
+mod handling;
 pub(crate) mod hosts;
 mod realms;
 mod services;
@@ -113,6 +114,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/auth/realms", get(realms::public_list))
         .route("/api/auth/oidc/{id}/start", get(realms::oidc_start))
         .route("/api/auth/oidc/{id}/callback", get(realms::oidc_callback))
+        .route("/api/services/{id}/acknowledge", post(handling::ack_service).delete(handling::unack_service))
+        .route("/api/hosts/{id}/acknowledge", post(handling::ack_host).delete(handling::unack_host))
+        .route("/api/downtimes", get(handling::list_downtimes).post(handling::create_downtime))
+        .route("/api/downtimes/{id}", delete(handling::delete_downtime))
         .route("/api/alerting", get(alerting::get).put(alerting::update))
         .route("/api/alerting/test", post(alerting::test))
         .route("/api/alerting/log", get(alerting::log))
