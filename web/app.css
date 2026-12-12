@@ -178,6 +178,12 @@ table.tbl { width: 100%; border-collapse: collapse; }
 .tbl .row-actions { display: flex; gap: 4px; justify-content: flex-end; }
 .tbl tr.disabled td { opacity: 0.5; }
 .name-cell { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.os-icon { display: block; flex: none; border-radius: 6px; }
+.os-icon.os-none { width: 22px; height: 22px; display: grid; place-items: center; background: var(--panel-3); border: 1px dashed var(--border-2); color: var(--muted); font-size: 11px; font-weight: 700; }
+.os-select { display: flex; align-items: center; gap: 10px; }
+.os-select .os-preview { display: flex; width: 28px; height: 28px; flex: none; border-radius: 6px; background: var(--panel-3); }
+.os-select select { flex: 1; min-width: 0; }
+.os-name { display: inline-flex; align-items: center; gap: 8px; }
 .name-cell .addr { font-weight: 400; color: var(--muted); font-size: 12px; font-family: var(--mono); }
 .empty { padding: 36px 16px; text-align: center; color: var(--muted); }
 .empty svg { width: 40px; height: 40px; color: var(--border-2); display: block; margin: 0 auto 10px; }

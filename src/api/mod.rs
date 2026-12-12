@@ -110,6 +110,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/summary", get(session::summary))
         .route("/api/check-types", get(services::check_types))
         .route("/api/check-types/reload", post(services::reload_plugins))
+        .route("/api/os-types", get(hosts::os_types))
         .route("/api/hosts", get(hosts::list_hosts).post(hosts::create_host))
         .route("/api/hosts/{id}", get(hosts::get_host).put(hosts::update_host).delete(hosts::delete_host))
         .route("/api/hosts/{id}/agent-token", post(hosts::regenerate_agent_token))

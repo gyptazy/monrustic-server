@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS hosts (
     address     TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     monitoring  TEXT NOT NULL DEFAULT 'passive' CHECK (monitoring IN ('active','passive')),
+    os_type     TEXT NOT NULL DEFAULT '',
     enabled     INTEGER NOT NULL DEFAULT 1,
     agent_token TEXT,
     created_at  INTEGER NOT NULL
@@ -108,6 +109,14 @@ impl Db {
             "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
         )?;
         conn.execute_batch(SCHEMA)?;
+        let has_os: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('hosts') WHERE name = 'os_type'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_os {
+            conn.execute_batch("ALTER TABLE hosts ADD COLUMN os_type TEXT NOT NULL DEFAULT ''")?;
+        }
         // The Proxmox check was renamed from `proxmox` to `proxmox_ve`.
         conn.execute("UPDATE services SET check_type = 'proxmox_ve' WHERE check_type = 'proxmox'", [])?;
         Ok(Self(Arc::new(Mutex::new(conn))))

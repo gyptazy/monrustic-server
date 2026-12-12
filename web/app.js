@@ -12,6 +12,7 @@ const REFRESH_MS = 15000;
 const state = {
   me: null,
   plugins: [],
+  osTypes: [],
   current: null,      // { fn, params, query }
   filters: { hosts: '', services: '', servicesStatus: '' },
   historyHours: 24,
@@ -100,6 +101,20 @@ const ICON = {
 const badge = (st) => `<span class="badge st-${esc(st)}">${esc(st)}</span>`;
 const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`;
 const modeTag = (m) => `<span class="tag mode-${esc(m)}">${m === 'active' ? 'Active' : 'Passive'}</span>`;
+const osType = (id) => state.osTypes.find((o) => o.id === id);
+
+/** Small OS badge, rendered as an SVG data URI (the CSP forbids inline styles). */
+function osIcon(id, size = 20, placeholder = false) {
+  const o = osType(id);
+  if (!o) return placeholder ? `<span class="os-icon os-none" title="OS not set">${'?'}</span>` : '';
+  const rgb = [1, 3, 5].map((i) => parseInt(o.color.slice(i, i + 2), 16));
+  const light = rgb[0] * 0.299 + rgb[1] * 0.587 + rgb[2] * 0.114 > 160;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="${o.color}"/>`
+    + `<text x="12" y="12" dy=".36em" text-anchor="middle" font-family="Helvetica,Arial,sans-serif" font-weight="700" `
+    + `font-size="${o.label.length > 2 ? 8 : 10.5}" fill="${light ? '#111' : '#fff'}">${esc(o.label)}</text></svg>`;
+  return `<img class="os-icon" width="${size}" height="${size}" alt="${esc(o.name)}" title="${esc(o.name)}" src="data:image/svg+xml,${encodeURIComponent(svg)}">`;
+}
+
 const emptyState = (text) => `<div class="empty">${ICON.inbox}${esc(text)}</div>`;
 
 function statebar(counts) {
@@ -231,7 +246,7 @@ async function boot() {
     renderLogin();
     return;
   }
-  state.plugins = await api('GET', '/api/check-types');
+  [state.plugins, state.osTypes] = await Promise.all([api('GET', '/api/check-types'), api('GET', '/api/os-types')]);
   renderShell();
   await route();
   clearInterval(state.refreshTimer);
@@ -557,12 +572,12 @@ async function viewHosts(_p, _q, refresh) {
   const hosts = await api('GET', '/api/hosts');
   setCrumbs([['Hosts']]);
   const filter = state.filters.hosts.toLowerCase();
-  const rows = hosts.filter((h) => !filter || [h.name, h.address, h.description, ...h.groups.map((g) => g.name)].join(' ').toLowerCase().includes(filter));
+  const rows = hosts.filter((h) => !filter || [h.name, h.address, h.description, osType(h.os_type)?.name || '', ...h.groups.map((g) => g.name)].join(' ').toLowerCase().includes(filter));
   const table = rows.length
     ? `<div class="table-wrap"><table class="tbl"><thead><tr>
         <th>Host</th><th>Mode</th><th class="hide-sm">Groups</th><th>Services</th><th class="hide-sm">Health</th><th></th></tr></thead><tbody>
       ${rows.map((h) => `<tr class="${h.enabled ? '' : 'disabled'}">
-        <td><div class="name-cell">${dot(h.status)}<div><a href="#/hosts/${h.id}">${esc(h.name)}</a><div class="addr">${esc(h.address)}</div></div></div></td>
+        <td><div class="name-cell">${dot(h.status)}${osIcon(h.os_type, 22, true)}<div><a href="#/hosts/${h.id}">${esc(h.name)}</a><div class="addr">${esc(h.address)}</div></div></div></td>
         <td>${modeTag(h.monitoring)}${h.enabled ? '' : ' <span class="tag">disabled</span>'}</td>
         <td class="hide-sm">${h.groups.map((g) => `<a class="tag" href="#/hostgroups/${g.id}">${esc(g.name)}</a>`).join('') || '<span class="muted">—</span>'}</td>
         <td>${h.service_count ? countsChips(h.counts) : '<span class="muted">none</span>'}</td>
@@ -588,7 +603,7 @@ async function viewHosts(_p, _q, refresh) {
 
 async function hostForm(host) {
   const groups = await api('GET', '/api/hostgroups');
-  const h = host || { name: '', address: '', description: '', monitoring: 'passive', enabled: true, groups: [] };
+  const h = host || { name: '', address: '', description: '', os_type: '', monitoring: 'passive', enabled: true, groups: [] };
   const inGroup = new Set(h.groups.map((g) => g.id));
   openModal({
     title: host ? `Edit host ${host.name}` : 'Add host',
@@ -598,7 +613,12 @@ async function hostForm(host) {
         ${field('Name', textInput('name', h.name, 'required maxlength="128" placeholder="web01"'), '', true)}
         ${field('Address', textInput('address', h.address, 'required placeholder="192.0.2.10, 2001:db8::10 or host.example.com"'), 'IPv4, IPv6 or DNS name', true)}
       </div>
-      ${field('Description', textInput('description', h.description, 'placeholder="Optional"'))}
+      <div class="form-row">
+        ${field('Description', textInput('description', h.description, 'placeholder="Optional"'))}
+        <div class="field"><label>Operating system</label>
+          <div class="os-select"><span class="os-preview">${osIcon(h.os_type, 28)}</span>
+          ${selectInput('os_type', [['', 'Not set'], ...state.osTypes.map((o) => [o.id, o.name])], h.os_type)}</div></div>
+      </div>
       <div class="field"><span class="label">Monitoring mode</span>
         <div class="choice-cards">
           <label class="choice"><input type="radio" name="monitoring" value="passive" ${h.monitoring === 'passive' ? 'checked' : ''}>
@@ -616,6 +636,7 @@ async function hostForm(host) {
         name: f.name.value,
         address: f.address.value,
         description: f.description.value,
+        os_type: f.os_type.value,
         monitoring: f.monitoring.value,
         enabled: f.enabled.checked,
         groups: checkedIds(f, 'groups'),
@@ -623,6 +644,9 @@ async function hostForm(host) {
       const saved = host ? await api('PUT', `/api/hosts/${host.id}`, body) : await api('POST', '/api/hosts', body);
       toast(host ? 'Host saved' : 'Host created', 'ok');
       if (!host) location.hash = `#/hosts/${saved.id}`; else render(true);
+    },
+    onMount: (f) => {
+      f.os_type.addEventListener('change', () => { $('.os-preview', f).innerHTML = osIcon(f.os_type.value, 28); });
     },
   });
 }
@@ -668,13 +692,14 @@ async function viewHost([id]) {
 
   $('#view').innerHTML = `
     <div class="page-head">
-      <div class="detail-head"><div class="title">${dot(h.status)}<h1>${esc(h.name)}</h1></div>${modeTag(h.monitoring)}${h.enabled ? '' : '<span class="tag">disabled</span>'}</div>
+      <div class="detail-head"><div class="title">${dot(h.status)}${osIcon(h.os_type, 30)}<h1>${esc(h.name)}</h1></div>${modeTag(h.monitoring)}${h.enabled ? '' : '<span class="tag">disabled</span>'}</div>
       <div class="actions">${canEdit() ? btn('host-edit', 'Edit', 'edit', '', `data-id="${h.id}"`) + btn('host-delete', 'Delete', 'trash', 'btn-danger', `data-id="${h.id}" data-name="${esc(h.name)}"`) : ''}</div>
     </div>
     <div class="grid grid-2">
       <div class="card"><div class="card-body">
         <dl class="kv">
           <dt>Address</dt><dd class="mono">${esc(h.address)}</dd>
+          <dt>Operating system</dt><dd>${osType(h.os_type) ? `<span class="os-name">${osIcon(h.os_type, 18)}${esc(osType(h.os_type).name)}</span>` : '<span class="muted">—</span>'}</dd>
           <dt>Description</dt><dd>${esc(h.description) || '<span class="muted">—</span>'}</dd>
           <dt>Groups</dt><dd>${h.groups.map((g) => `<a class="tag" href="#/hostgroups/${g.id}">${esc(g.name)}</a>`).join('') || '<span class="muted">—</span>'}</dd>
           <dt>Created</dt><dd>${fmtTime(h.created_at)}</dd>

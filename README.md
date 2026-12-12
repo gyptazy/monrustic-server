@@ -9,6 +9,7 @@ server: the check scheduler, the REST API and the embedded web interface.
 * Internal user database with users, user groups and roles
   (`viewer`, `editor`, `admin`). Default login: **admin / password**. Change it after the first login.
 * Hosts, host groups and services, all managed from the web interface
+* Optional operating system per host (Linux distributions, BSDs, Windows, hypervisors, storage appliances), shown with a small icon
 * Two monitoring modes per host:
   * **Passive**: the server polls the host with check plugins
   * **Active**: an agent on the host reports results (the agent is not implemented yet;
@@ -112,7 +113,7 @@ All endpoints live under `/api` and use the session cookie set by `POST /api/log
 |---|---|
 | `/api/login`, `/api/logout`, `/api/me`, `/api/me/password` | session handling |
 | `/api/summary` | dashboard data |
-| `/api/hosts`, `/api/hosts/{id}`, `/api/hosts/{id}/agent-token` | hosts |
+| `/api/hosts`, `/api/hosts/{id}`, `/api/hosts/{id}/agent-token`, `/api/os-types` | hosts |
 | `/api/hostgroups`, `/api/hostgroups/{id}` | host groups |
 | `/api/services`, `/api/services/{id}`, `/api/services/{id}/check`, `/api/services/{id}/history` | services |
 | `/api/check-types`, `/api/check-types/reload` | check plugins |

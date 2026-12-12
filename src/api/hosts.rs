@@ -24,10 +24,58 @@ pub struct HostInput {
     description: String,
     #[serde(default = "default_monitoring")]
     monitoring: String,
+    #[serde(default)]
+    os_type: String,
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default)]
     groups: Vec<i64>,
+}
+
+/// Selectable operating systems: id, display name, icon label and icon colour.
+const OS_TYPES: &[(&str, &str, &str, &str)] = &[
+    ("linux", "Linux (generic)", "Lx", "#f5c211"),
+    ("windows", "Windows", "Wi", "#0078d4"),
+    ("debian", "Debian", "Db", "#d70a53"),
+    ("ubuntu", "Ubuntu", "Ub", "#e95420"),
+    ("redhat", "RedHat", "RH", "#ee0000"),
+    ("rocky", "Rocky", "Ro", "#10b981"),
+    ("cachyos", "CachyOS", "Ca", "#00ccaa"),
+    ("mint", "Mint", "Mi", "#87cf3e"),
+    ("fedora", "Fedora", "Fe", "#51a2da"),
+    ("omarchy", "Omarchy", "Om", "#7aa2f7"),
+    ("arch", "Arch", "Ar", "#1793d1"),
+    ("opensuse", "openSUSE", "oS", "#73ba25"),
+    ("nixos", "NixOS", "Nx", "#5277c3"),
+    ("void", "Void", "Vo", "#478061"),
+    ("elementary", "elementary", "el", "#64baff"),
+    ("popos", "POP!OS", "Po", "#48b9c7"),
+    ("artix", "Artix", "Ax", "#10a0cc"),
+    ("tuxedo", "Tuxedo", "Tx", "#e2001a"),
+    ("zimaos", "ZimaOS", "Zi", "#2f7bff"),
+    ("alpine", "Alpine", "Ap", "#0d597f"),
+    ("kali", "Kali", "Ka", "#367bf0"),
+    ("tails", "Tails", "Ta", "#56347c"),
+    ("alma", "Alma", "Al", "#ffcb2b"),
+    ("talos", "Talos", "Tl", "#ff7300"),
+    ("proxmox", "Proxmox VE", "PVE", "#e57000"),
+    ("esx", "VMware ESX", "ESX", "#607078"),
+    ("xcpng", "XCP-ng", "XCP", "#1c86c7"),
+    ("freebsd", "FreeBSD", "FB", "#ab2b28"),
+    ("openbsd", "OpenBSD", "OB", "#f2ca30"),
+    ("netbsd", "NetBSD", "NB", "#f26711"),
+    ("dragonflybsd", "DragonflyBSD", "DF", "#5a8fc8"),
+    ("truenas", "TrueNAS", "TN", "#0095d5"),
+    ("netapp", "NetApp", "NA", "#0067c5"),
+];
+
+pub async fn os_types(_user: CurrentUser) -> Json<Value> {
+    let mut list: Vec<Value> = OS_TYPES
+        .iter()
+        .map(|(id, name, label, color)| json!({ "id": id, "name": name, "label": label, "color": color }))
+        .collect();
+    list.sort_by_key(|o| o["name"].as_str().unwrap_or_default().to_lowercase());
+    Json(json!(list))
 }
 
 fn default_monitoring() -> String {
@@ -66,6 +114,9 @@ fn validate_host(input: &HostInput) -> ApiResult<(String, String)> {
     if !matches!(input.monitoring.as_str(), "active" | "passive") {
         return Err(ApiError::BadRequest("monitoring must be 'active' or 'passive'".into()));
     }
+    if !input.os_type.is_empty() && !OS_TYPES.iter().any(|(id, ..)| *id == input.os_type) {
+        return Err(ApiError::BadRequest(format!("unknown OS type '{}'", input.os_type)));
+    }
     Ok((name, address))
 }
 
@@ -83,7 +134,7 @@ fn set_host_groups(conn: &Connection, host_id: i64, groups: &[i64]) -> ApiResult
 /// Loads hosts (optionally a single one) including aggregated service state and groups.
 fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResult<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, address, description, monitoring, enabled, agent_token, created_at
+        "SELECT id, name, address, description, monitoring, enabled, agent_token, created_at, os_type
          FROM hosts WHERE (?1 IS NULL OR id = ?1) ORDER BY name COLLATE NOCASE",
     )?;
     let hosts: Vec<(i64, Value)> = stmt
@@ -100,6 +151,7 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
                     "enabled": r.get::<_, bool>(5)?,
                     "agent_token": if show_token { r.get::<_, Option<String>>(6)? } else { None },
                     "created_at": r.get::<_, i64>(7)?,
+                    "os_type": r.get::<_, String>(8)?,
                 }),
             ))
         })?
@@ -172,9 +224,9 @@ pub async fn create_host(
     let mut conn = state.db.conn();
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO hosts (name, address, description, monitoring, enabled, agent_token, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![name, address, input.description.trim(), input.monitoring, input.enabled, random_token(24), now()],
+        "INSERT INTO hosts (name, address, description, monitoring, enabled, agent_token, created_at, os_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![name, address, input.description.trim(), input.monitoring, input.enabled, random_token(24), now(), input.os_type],
     )?;
     let id = tx.last_insert_rowid();
     set_host_groups(&tx, id, &input.groups)?;
@@ -195,8 +247,8 @@ pub async fn update_host(
     let mut conn = state.db.conn();
     let tx = conn.transaction()?;
     let changed = tx.execute(
-        "UPDATE hosts SET name = ?1, address = ?2, description = ?3, monitoring = ?4, enabled = ?5 WHERE id = ?6",
-        params![name, address, input.description.trim(), input.monitoring, input.enabled, id],
+        "UPDATE hosts SET name = ?1, address = ?2, description = ?3, monitoring = ?4, enabled = ?5, os_type = ?6 WHERE id = ?7",
+        params![name, address, input.description.trim(), input.monitoring, input.enabled, input.os_type, id],
     )?;
     if changed == 0 {
         return Err(ApiError::NotFound);
