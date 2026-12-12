@@ -1,3 +1,4 @@
+mod agents;
 mod alerting;
 mod api;
 mod auth;
@@ -43,6 +44,7 @@ pub struct AppState {
     pub settings: Arc<SharedSettings>,
     pub listeners: Arc<Listeners>,
     pub alerts: Arc<alerting::Alerter>,
+    pub agents: Arc<agents::Hub>,
 }
 
 #[tokio::main]
@@ -75,6 +77,7 @@ async fn main() -> Result<()> {
 
     let settings = Settings::load(&db, &config)?;
     let alerts = alerting::Alerter::start(db.clone(), config.alerting.sendmail_path.clone())?;
+    let agent_hub = agents::Hub::load(&db)?;
     let state = AppState {
         db,
         plugins,
@@ -82,8 +85,10 @@ async fn main() -> Result<()> {
         config: Arc::new(config),
         listeners: Arc::new(Listeners::default()),
         alerts,
+        agents: agent_hub,
     };
     scheduler::spawn(state.clone());
+    agents::start(state.clone());
 
     let app = api::router().merge(web::router()).with_state(state.clone()).layer(axum::middleware::map_response(web::security_headers));
     state.listeners.set_app(app);

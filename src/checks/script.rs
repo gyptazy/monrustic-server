@@ -92,7 +92,7 @@ fn substitute(template: &str, vars: &BTreeMap<String, String>) -> String {
 }
 
 /// Parses Nagios style perfdata: `rtt=1.2ms;100;200 loss=0%`.
-fn parse_perfdata(s: &str) -> Vec<Metric> {
+pub fn parse_perfdata(s: &str) -> Vec<Metric> {
     s.split_whitespace()
         .filter_map(|item| {
             let (label, rest) = item.split_once('=')?;

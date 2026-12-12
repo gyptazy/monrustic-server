@@ -545,11 +545,33 @@ const ACTIONS = {
     toast('Host deleted', 'ok');
     if (parseHash().path.startsWith('/hosts/')) location.hash = '#/hosts'; else render(true);
   }),
-  'host-token': (el) => confirmDialog('Regenerate agent token', 'The current token stops working immediately. Continue?', async () => {
-    await api('POST', `/api/hosts/${el.dataset.id}/agent-token`);
-    toast('New agent token generated', 'ok');
+  'agent-key-generate': (el) => {
+    const go = async () => {
+      const k = await api('POST', `/api/hosts/${el.dataset.id}/agent-key`);
+      render(true);
+      setTimeout(() => showAgentKey(k), 0);
+    };
+    if (el.dataset.has) {
+      confirmDialog('Generate new agent key', 'The agent with the current key is disconnected and must be reconfigured. Continue?', go, 'Generate');
+    } else {
+      go();
+    }
+  },
+  'agent-key-set': (el) => openModal({
+    title: 'Use public key of the agent',
+    body: `${field('Public key', textInput('public_key', '', 'required class="input mono" placeholder="base64, 44 characters"'),
+      'Generate a keypair on the host with "monrustic-agent genkey" and enter its public key. The private key never leaves the host.', true)}`,
+    onSubmit: async (f) => {
+      await api('PUT', `/api/hosts/${el.dataset.id}/agent-key`, { public_key: f.public_key.value });
+      toast('Agent key saved', 'ok');
+      render(true);
+    },
+  }),
+  'agent-key-delete': (el) => confirmDialog('Remove agent key', 'The agent of this host can no longer connect. Continue?', async () => {
+    await api('DELETE', `/api/hosts/${el.dataset.id}/agent-key`);
+    toast('Agent key removed', 'ok');
     render(true);
-  }, 'Regenerate'),
+  }, 'Remove'),
   'copy': async (el) => {
     const text = el.dataset.value;
     let ok = false;
@@ -791,7 +813,8 @@ async function hostForm(host) {
           <label class="choice"><input type="radio" name="monitoring" value="passive" ${h.monitoring === 'passive' ? 'checked' : ''}>
             <div><div class="t">Passive</div><div class="d">The server polls the host using check plugins (ICMP, DNS, NTP, Web, SSL, …).</div></div></label>
           <label class="choice"><input type="radio" name="monitoring" value="active" ${h.monitoring === 'active' ? 'checked' : ''}>
-            <div><div class="t">Active</div><div class="d">An agent on the host reports its results to Monrustic. Agent support is coming soon.</div></div></label>
+            <div><div class="t">Active</div><div class="d">The Monrustic agent on the host reports metrics and plugin results. The host name must match the agent.
+            ${host && host.agent_public_key ? '' : 'The keys for the agent configuration are generated when you save.'}</div></div></label>
         </div>
       </div>
       <div class="form-row">
@@ -817,7 +840,11 @@ async function hostForm(host) {
       };
       const saved = host ? await api('PUT', `/api/hosts/${host.id}`, body) : await api('POST', '/api/hosts', body);
       toast(host ? 'Host saved' : 'Host created', 'ok');
-      if (!host) location.hash = `#/hosts/${saved.id}`; else render(true);
+      // A new active host (or one switched to active without key) comes with its agent configuration.
+      if (saved.agent_key) state.pendingAgentKey = { hostId: saved.id, key: saved.agent_key };
+      if (!host) location.hash = `#/hosts/${saved.id}`;
+      else if (saved.agent_key) setTimeout(() => { state.pendingAgentKey = null; showAgentKey(saved.agent_key); render(true); }, 0);
+      else render(true);
     },
     onMount: (f) => {
       f.os_type.addEventListener('change', () => { $('.os-preview', f).innerHTML = osIcon(f.os_type.value, 28); });
@@ -854,16 +881,22 @@ async function viewHost([id]) {
   const [h, services] = await Promise.all([api('GET', `/api/hosts/${id}`), api('GET', `/api/services?host_id=${id}`)]);
   setCrumbs([['Hosts', '#/hosts'], [h.name]]);
   const active = h.monitoring === 'active';
+  const a = h.agent;
   const agentBox = active ? `
     <div class="info-box section-gap">
       <h3>Active monitoring</h3>
-      <div>This host is monitored by an agent that pushes its check results to Monrustic. The agent is not available yet;
-      services defined here stay <b>PENDING</b> until it reports. The server does not poll this host.</div>
+      <div>The Monrustic agent on this host reports CPU, memory, disk and load as well as the results of its plugins.
+      Services are created automatically from what the agent reports. The server does not poll this host.</div>
       ${state.me.agents_enabled ? '' : `<div class="form-error section-gap">Agent connections are currently denied in ${isAdmin() ? '<a href="#/settings">Settings</a>' : 'Settings'}.</div>`}
-      ${h.agent_token ? `<div class="field section-gap"><span class="label">Agent token</span>
-        <div class="token-box"><span class="grow">${esc(h.agent_token)}</span>
-        ${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(h.agent_token)}"`)}
-        ${iconBtn('host-token', 'refresh', 'Regenerate', `data-id="${h.id}"`)}</div></div>` : ''}
+      <dl class="kv section-gap">
+        <dt>Agent</dt><dd>${a ? `${badge('OK')} connected from <span class="mono">${esc(a.peer)}</span> since ${fmtTime(a.connected_since)}
+          <div class="muted small">Version ${esc(a.version)}${a.os ? ` · ${esc(a.os)}` : ''} · last message ${ago(a.last_seen)}</div>` : '<span class="muted">not connected</span>'}</dd>
+        <dt>Public key</dt><dd>${h.agent_public_key ? `<span class="mono small">${esc(h.agent_public_key)}</span>` : '<span class="muted">none - generate a key to connect an agent</span>'}</dd>
+      </dl>
+      ${canEdit() ? `<div class="actions section-gap">
+        ${btn('agent-key-generate', h.agent_public_key ? 'New key pair' : 'Generate key pair', 'refresh', h.agent_public_key ? 'btn-sm' : 'btn-primary btn-sm', `data-id="${h.id}" ${h.agent_public_key ? 'data-has="1"' : ''}`)}
+        ${btn('agent-key-set', 'Use agent\'s public key', 'edit', 'btn-sm', `data-id="${h.id}"`)}
+        ${h.agent_public_key ? btn('agent-key-delete', 'Remove key', 'trash', 'btn-sm btn-danger', `data-id="${h.id}"`) : ''}</div>` : ''}
     </div>` : '';
 
   $('#view').innerHTML = `
@@ -897,8 +930,13 @@ async function viewHost([id]) {
     <div class="card section-gap">
       <div class="card-head"><h2>Services</h2><span class="muted">${services.length}</span>
         <div class="actions">${canEdit() ? btn('service-add', 'Add service', 'plus', 'btn-primary btn-sm', `data-host="${h.id}"`) : ''}</div></div>
-      ${services.length ? servicesTable(services, false) : emptyState(active ? 'No services yet. Services of active hosts will be executed by the agent.' : 'No services yet - add a check such as ICMPv4 to start monitoring.')}
+      ${services.length ? servicesTable(services, false) : emptyState(active ? 'No services yet. They are created automatically when the agent reports.' : 'No services yet - add a check such as ICMPv4 to start monitoring.')}
     </div>`;
+  const pending = state.pendingAgentKey;
+  if (pending && pending.hostId === h.id) {
+    state.pendingAgentKey = null;
+    showAgentKey(pending.key);
+  }
 }
 
 /* ======================================================================
@@ -1148,6 +1186,7 @@ function reachableUrl(settings) {
 }
 
 function settingsForm(s) {
+  const agentServer = state.agentServer || { public_key: '', ports: [] };
   const mode = listenMode(s.listen_addresses);
   return `
     <div class="card-body">
@@ -1165,7 +1204,11 @@ function settingsForm(s) {
       <h3 class="form-section">Agents</h3>
       <div class="field">${checkbox('agents_enabled', 'Allow Monrustic agents to connect', s.agents_enabled)}
         <div class="help">Agents report the results of hosts using active monitoring. When not allowed, every agent request is denied.
-        Agents are not available yet; this setting takes effect once they are.</div></div>
+        Existing connections are closed with their next report.</div></div>
+      <div class="field"><span class="label">Server public key</span>
+        <div class="token-box"><span class="grow mono small">${esc(agentServer.public_key)}</span>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(agentServer.public_key)}"`)}</div>
+        <div class="help">Agents connect to TCP port ${esc(agentServer.ports.join(', '))} (set in the config file) and authenticate with the
+        Noise protocol (Curve25519, ChaCha20-Poly1305, BLAKE2s). Keys for the agents are generated on each host's page.</div></div>
       <h3 class="form-section">Users</h3>
       <div class="field">${checkbox('gravatar_enabled', 'Allow Gravatar profile pictures', s.gravatar_enabled)}
         <div class="help">Users without an uploaded picture get the Gravatar of their email address. Monrustic fetches the pictures
@@ -1549,10 +1592,12 @@ function mountAlerting() {
 async function viewSettings(_p, _q, refresh) {
   if (refresh) return;
   setCrumbs([['Settings']]);
-  const [data, realmList, alerting, alertLog] = await Promise.all([
+  const [data, realmList, alerting, alertLog, agentServer] = await Promise.all([
     api('GET', '/api/settings'), api('GET', '/api/realms'), api('GET', '/api/alerting'), api('GET', '/api/alerting/log'),
+    api('GET', '/api/agent-server'),
   ]);
   state.settingsData = data;
+  state.agentServer = agentServer;
   state.realms = realmList;
   state.alerting = alerting;
   state.webhooks = alerting.settings.webhooks.map((w) => ({ ...w }));
@@ -1897,7 +1942,7 @@ async function serviceForm(svc, hostId) {
     body: `
       <div class="form-row">
         ${field('Host', selectInput('host_id', hosts.map((h) => [h.id, `${h.name} (${h.address})${h.monitoring === 'active' ? ' - active' : ''}`]), s.host_id), '', true)}
-        ${field('Check type', selectInput('check_type', state.plugins.map((p) => [p.id, p.name + (p.kind === 'script' ? ' (script)' : '')]), s.check_type), '', true)}
+        ${field('Check type', selectInput('check_type', state.plugins.map((p) => [p.id, p.name + (p.kind === 'script' ? ' (script)' : p.kind === 'agent' ? ' (reported by the agent)' : '')]), s.check_type), '', true)}
       </div>
       <div class="help" id="plugin-desc"></div>
       <div class="form-row-3 section-gap">
@@ -2044,7 +2089,7 @@ async function viewService([id]) {
     <div class="grid grid-2">
       <div class="card"><div class="card-head"><h2>Status</h2></div><div class="card-body">
         <dl class="kv">
-          <dt>Message</dt><dd>${esc(s.message) || '—'}</dd>
+          <dt>Message</dt><dd class="pre">${esc(s.message) || '—'}</dd>
           <dt>Metrics</dt><dd>${s.metrics.map((m) => `<span class="tag">${esc(m.label)}: ${fmtNum(m.value)} ${esc(m.unit)}</span>`).join('') || '—'}</dd>
           <dt>Last check</dt><dd>${fmtTime(s.last_check)} <span class="muted">(${ago(s.last_check)})</span></dd>
           <dt>State since</dt><dd>${fmtTime(s.last_change)} <span class="muted">(${ago(s.last_change)})</span></dd>
@@ -2334,6 +2379,28 @@ function apiKeyForm() {
       await refreshApiKeys();
       setTimeout(() => showNewApiKey(k), 0);
     },
+  });
+}
+
+function showAgentKey(k) {
+  const port = k.server.ports[0] || 7071;
+  const host = location.hostname.includes(':') && !location.hostname.startsWith('[') ? `[${location.hostname}]` : location.hostname;
+  const config = `server: "${host}:${port}"
+server_public_key: "${k.server.public_key}"
+hostname: "${k.hostname}"
+private_key: "${k.private_key}"`;
+  openModal({
+    title: `Agent key for ${k.hostname}`,
+    submitLabel: 'Done',
+    wide: true,
+    body: `
+      <div class="info-box"><h3>Copy the configuration now</h3>The private key is shown only this once; Monrustic stores only the
+      public key. Put this into <span class="mono">/etc/monrustic/agent.yaml</span> (FreeBSD: <span class="mono">/usr/local/etc/monrustic/agent.yaml</span>,
+      Windows: <span class="mono">agent.yaml</span> in the installation directory) and restart the agent.</div>
+      <div class="field section-gap"><span class="label">Agent configuration</span>
+        <div class="token-box"><pre class="grow mono small pre">${esc(config)}</pre>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(config)}"`)}</div>
+        <div class="help">Adjust the server address if agents reach Monrustic under another name than this browser.</div></div>`,
+    onSubmit: async () => {},
   });
 }
 

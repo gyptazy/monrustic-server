@@ -13,13 +13,13 @@ server: the check scheduler, the REST API and the embedded web interface.
   contact Gravatar
 * Hosts, host groups and services, all managed from the web interface
 * Host dependencies (parents) and a **Map** of them showing each host's state and service health.
-  A host is UP or DOWN based on its ICMP checks (or all of its services when it has none), and
+  A host is UP or DOWN based on its ICMP checks (active hosts: its `AGENT` service; otherwise all of its services), and
   UNREACHABLE when it is down and all of its parents are down or unreachable
 * Optional operating system per host (Linux distributions, BSDs, Windows, hypervisors, storage appliances and generic routers, switches and storage), shown with its logo (see [`web/os/SOURCES.md`](web/os/SOURCES.md))
 * Two monitoring modes per host:
   * **Passive**: the server polls the host with check plugins
-  * **Active**: an agent on the host reports results (the agent is not implemented yet;
-    every host already gets an agent token)
+  * **Active**: the Monrustic agent (`monrustic-agent`) on the host
+    reports metrics and plugin results (see [Agents](#agents))
 * Built-in passive checks, all supporting IPv4 and IPv6:
 
   | Check             | Description                                                      |
@@ -86,6 +86,8 @@ scheduler:
   history_retention_days: 14
 plugins:
   directory: /opt/monrustic/plugins
+agents:
+  listen: ["0.0.0.0:7071", "[::]:7071"]
 logging:
   level: info
 ```
@@ -151,6 +153,32 @@ password. Roles come from group mappings (admin/editor/viewer groups, by name or
 every sign-in) or the realm's default role; optionally only members of mapped groups may sign in.
 Disabling or deleting a realm immediately ends its users' sessions and API keys.
 
+## Agents
+
+Hosts using **active** monitoring are monitored by the Monrustic agent (Linux, BSD, Windows). Agents
+connect to TCP port **7071** (`agents.listen` in the config file) and authenticate the way WireGuard
+does: with the [Noise protocol framework](https://noiseprotocol.org/)
+(`Noise_IK_25519_ChaChaPoly_BLAKE2s`: Curve25519, ChaCha20-Poly1305, BLAKE2s).
+
+* The server creates its own keypair on first start (shown under *Settings → Agents*).
+* When a host is created with active monitoring (or switched to it while it has no key), the server
+  generates the agent's keypair and the web interface shows a ready agent configuration with the
+  server address, the server's public key, the hostname and the agent's private key. The API returns
+  the same values as `agent_key` in the response of `POST /api/hosts` / `PUT /api/hosts/{id}`.
+  The private key is shown only once; the server stores the public key. **New key pair** on the
+  host's page replaces it. Alternatively, generate the keypair on the host
+  (`monrustic-agent genkey`) and enter its public key.
+* The agent sends its hostname, encrypted, in the first handshake message. The server only answers
+  when a host with this name (case insensitive) has the agent's public key; otherwise it closes the
+  connection without a reply. Results are accepted only while the host uses active monitoring, is
+  enabled and agents are allowed under *Settings*.
+
+Every result the agent reports (built-in checks such as `CPU`, `MEMORY`, `SWAP`, `DISK /`, `LOAD`,
+and its plugins by their `PLUGIN_NAME`) becomes a service of the host, created on first sight. Exit
+codes map to states like for script plugins; the output is the message, and perfdata becomes metrics.
+The `AGENT` service shows the connection: when the agent stops reporting for three intervals, it turns
+CRITICAL and all other agent services UNKNOWN.
+
 ## Script plugins
 
 Put a YAML definition into the plugin directory and click **Reload plugins** on
@@ -194,7 +222,9 @@ password, the profile or API keys.
 | `/api/me/api-keys`, `/api/me/api-keys/{id}` | own API keys (web login only) |
 | `/api/me/avatar` (PUT image / DELETE), `/api/users/{id}/avatar` | profile pictures |
 | `/api/summary` | dashboard data |
-| `/api/hosts`, `/api/hosts/{id}`, `/api/hosts/{id}/agent-token`, `/api/os-types` | hosts |
+| `/api/hosts`, `/api/hosts/{id}`, `/api/os-types` | hosts |
+| `/api/hosts/{id}/agent-key` | generate an agent keypair (POST), set the agent's public key (PUT), remove it (DELETE) |
+| `/api/agent-server` | server public key and agent ports |
 | `/api/hostgroups`, `/api/hostgroups/{id}` | host groups |
 | `/api/services`, `/api/services/{id}`, `/api/services/{id}/check`, `/api/services/{id}/history` | services |
 | `/api/check-types`, `/api/check-types/reload` | check plugins |

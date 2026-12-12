@@ -141,7 +141,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/os-types", get(hosts::os_types))
         .route("/api/hosts", get(hosts::list_hosts).post(hosts::create_host))
         .route("/api/hosts/{id}", get(hosts::get_host).put(hosts::update_host).delete(hosts::delete_host))
-        .route("/api/hosts/{id}/agent-token", post(hosts::regenerate_agent_token))
+        .route(
+            "/api/hosts/{id}/agent-key",
+            post(hosts::generate_agent_key).put(hosts::set_agent_public_key).delete(hosts::delete_agent_key),
+        )
+        .route("/api/agent-server", get(hosts::agent_server))
         .route("/api/hostgroups", get(hosts::list_groups).post(hosts::create_group))
         .route("/api/hostgroups/{id}", get(hosts::get_group).put(hosts::update_group).delete(hosts::delete_group))
         .route("/api/services", get(services::list_services).post(services::create_service))

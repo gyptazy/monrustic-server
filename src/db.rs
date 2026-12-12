@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS hosts (
     monitoring  TEXT NOT NULL DEFAULT 'passive' CHECK (monitoring IN ('active','passive')),
     os_type     TEXT NOT NULL DEFAULT '',
     enabled     INTEGER NOT NULL DEFAULT 1,
-    agent_token TEXT,
+    agent_public_key TEXT,
     created_at  INTEGER NOT NULL
 );
 
@@ -224,6 +224,15 @@ impl Db {
                 "ALTER TABLE users ADD COLUMN realm TEXT NOT NULL DEFAULT 'local';
                  ALTER TABLE users ADD COLUMN external_id TEXT;",
             )?;
+        }
+        // Agents authenticate with a Curve25519 key instead of the former token.
+        let has_agent_key: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('hosts') WHERE name = 'agent_public_key'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_agent_key {
+            conn.execute_batch("ALTER TABLE hosts ADD COLUMN agent_public_key TEXT")?;
         }
         conn.execute_batch(
             "CREATE UNIQUE INDEX IF NOT EXISTS users_external ON users (realm, external_id) WHERE external_id IS NOT NULL",

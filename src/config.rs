@@ -12,6 +12,20 @@ pub struct Config {
     pub plugins: PluginConfig,
     pub logging: LoggingConfig,
     pub alerting: AlertingConfig,
+    pub agents: AgentsConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AgentsConfig {
+    /// Addresses Monrustic agents connect to (Noise protocol over TCP).
+    pub listen: Vec<SocketAddr>,
+}
+
+impl Default for AgentsConfig {
+    fn default() -> Self {
+        Self { listen: vec!["0.0.0.0:7071".parse().unwrap(), "[::]:7071".parse().unwrap()] }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +91,7 @@ impl Default for Config {
             plugins: PluginConfig::default(),
             logging: LoggingConfig::default(),
             alerting: AlertingConfig::default(),
+            agents: AgentsConfig::default(),
         }
     }
 }

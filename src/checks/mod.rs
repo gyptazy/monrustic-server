@@ -5,6 +5,7 @@
 //! uses to render the service form, so new plugins - built-in or script based
 //! (see [`script`]) - show up in the UI without any frontend changes.
 
+pub mod agent;
 pub mod conn;
 pub mod database;
 pub mod dns;
@@ -417,6 +418,7 @@ impl Registry {
             Arc::new(dnszone::DnsZone),
             Arc::new(proxmox::ProxmoxVe),
             Arc::new(pbs::ProxmoxBackup),
+            Arc::new(agent::AgentCheck),
         ];
         for p in builtins {
             plugins.insert(p.info().id, p);

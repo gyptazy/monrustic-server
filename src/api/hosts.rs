@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 
 use super::{require_name, severity, ApiError, ApiResult};
 use crate::{
-    auth::{random_token, CurrentUser, Role},
+    agents::{self, Keypair},
+    auth::{CurrentUser, Role},
     checks::clean_address,
     db::now,
     AppState,
@@ -182,7 +183,8 @@ fn set_host_parents(conn: &Connection, host_id: i64, parents: &[i64]) -> ApiResu
 }
 
 /// Reachability state of every host: UP, DOWN, UNREACHABLE (down behind failed parents) or PENDING.
-/// ICMP checks decide when a host has any; otherwise all of its services do.
+/// ICMP checks (and the agent connection of active hosts) decide when a host has any; otherwise all
+/// of its services do.
 /// Current reachability state of every host (used by alerting).
 pub(crate) fn all_host_states(conn: &Connection) -> ApiResult<BTreeMap<i64, &'static str>> {
     let mut parents: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
@@ -196,11 +198,14 @@ pub(crate) fn all_host_states(conn: &Connection) -> ApiResult<BTreeMap<i64, &'st
 
 fn host_states(conn: &Connection, parents: &BTreeMap<i64, Vec<i64>>) -> ApiResult<BTreeMap<i64, &'static str>> {
     let mut services: BTreeMap<i64, (Vec<String>, Vec<String>)> = BTreeMap::new();
-    let mut stmt = conn.prepare("SELECT host_id, check_type, status FROM services WHERE enabled = 1")?;
-    for row in stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))? {
-        let (h, check, status) = row?;
+    let mut stmt = conn.prepare("SELECT host_id, check_type, name, status FROM services WHERE enabled = 1")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
+    })?;
+    for row in rows {
+        let (h, check, name, status) = row?;
         let e = services.entry(h).or_default();
-        if check.starts_with("icmp") {
+        if check.starts_with("icmp") || (check == agents::AGENT_CHECK && name == agents::AGENT_SERVICE) {
             e.0.push(status.clone());
         }
         e.1.push(status);
@@ -251,9 +256,9 @@ fn host_states(conn: &Connection, parents: &BTreeMap<i64, Vec<i64>>) -> ApiResul
 }
 
 /// Loads hosts (optionally a single one) including aggregated service state and groups.
-fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResult<Vec<Value>> {
+fn load_hosts(conn: &Connection, only: Option<i64>) -> ApiResult<Vec<Value>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, address, description, monitoring, enabled, agent_token, created_at, os_type
+        "SELECT id, name, address, description, monitoring, enabled, agent_public_key, created_at, os_type
          FROM hosts WHERE (?1 IS NULL OR id = ?1) ORDER BY name COLLATE NOCASE",
     )?;
     let hosts: Vec<(i64, Value)> = stmt
@@ -268,7 +273,7 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
                     "description": r.get::<_, String>(3)?,
                     "monitoring": r.get::<_, String>(4)?,
                     "enabled": r.get::<_, bool>(5)?,
-                    "agent_token": if show_token { r.get::<_, Option<String>>(6)? } else { None },
+                    "agent_public_key": r.get::<_, Option<String>>(6)?,
                     "created_at": r.get::<_, i64>(7)?,
                     "os_type": r.get::<_, String>(8)?,
                 }),
@@ -349,17 +354,15 @@ fn load_hosts(conn: &Connection, only: Option<i64>, show_token: bool) -> ApiResu
         .collect())
 }
 
-pub async fn list_hosts(State(state): State<AppState>, user: CurrentUser) -> ApiResult<Json<Value>> {
+pub async fn list_hosts(State(state): State<AppState>, _user: CurrentUser) -> ApiResult<Json<Value>> {
     let conn = state.db.conn();
-    Ok(Json(json!(load_hosts(&conn, None, user.role >= Role::Editor)?)))
+    Ok(Json(json!(load_hosts(&conn, None)?)))
 }
 
-pub async fn get_host(State(state): State<AppState>, user: CurrentUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
-    let conn = state.db.conn();
-    load_hosts(&conn, Some(id), user.role >= Role::Editor)?
-        .pop()
-        .map(Json)
-        .ok_or(ApiError::NotFound)
+pub async fn get_host(State(state): State<AppState>, _user: CurrentUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    let mut host = load_hosts(&state.db.conn(), Some(id))?.pop().ok_or(ApiError::NotFound)?;
+    host["agent"] = json!(state.agents.session(id));
+    Ok(Json(host))
 }
 
 pub async fn create_host(
@@ -372,16 +375,18 @@ pub async fn create_host(
     let mut conn = state.db.conn();
     let tx = conn.transaction()?;
     tx.execute(
-        "INSERT INTO hosts (name, address, description, monitoring, enabled, agent_token, created_at, os_type)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![name, address, input.description.trim(), input.monitoring, input.enabled, random_token(24), now(), input.os_type],
+        "INSERT INTO hosts (name, address, description, monitoring, enabled, created_at, os_type)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![name, address, input.description.trim(), input.monitoring, input.enabled, now(), input.os_type],
     )?;
     let id = tx.last_insert_rowid();
     set_host_groups(&tx, id, &input.groups)?;
     set_host_parents(&tx, id, input.parents.as_deref().unwrap_or_default())?;
+    let agent_key = if input.monitoring == "active" { Some(new_agent_key(&state, &tx, id, &name)?) } else { None };
     tx.commit()?;
     tracing::info!("user '{}' created host '{name}' ({address}, {})", user.username, input.monitoring);
-    let host = load_hosts(&conn, Some(id), true)?.pop().ok_or(ApiError::NotFound)?;
+    let mut host = load_hosts(&conn, Some(id))?.pop().ok_or(ApiError::NotFound)?;
+    host["agent_key"] = json!(agent_key);
     Ok(Json(host))
 }
 
@@ -395,6 +400,10 @@ pub async fn update_host(
     let (name, address) = validate_host(&input)?;
     let mut conn = state.db.conn();
     let tx = conn.transaction()?;
+    let previous: Option<(String, Option<String>)> = tx
+        .query_row("SELECT monitoring, agent_public_key FROM hosts WHERE id = ?1", params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?;
+    let Some((previous, previous_key)) = previous else { return Err(ApiError::NotFound) };
     let changed = tx.execute(
         "UPDATE hosts SET name = ?1, address = ?2, description = ?3, monitoring = ?4, enabled = ?5, os_type = ?6 WHERE id = ?7",
         params![name, address, input.description.trim(), input.monitoring, input.enabled, input.os_type, id],
@@ -408,14 +417,22 @@ pub async fn update_host(
     }
     // Re-run checks soon so changes (e.g. a new address) are reflected quickly.
     tx.execute("UPDATE services SET next_check = ?1 WHERE host_id = ?2", params![now(), id])?;
-    if input.monitoring == "active" {
+    // Results of the passive checks do not apply to the agent.
+    if input.monitoring == "active" && previous == "passive" {
         tx.execute(
             "UPDATE services SET status = 'PENDING', message = 'Awaiting agent (active monitoring)' WHERE host_id = ?1",
             params![id],
         )?;
     }
+    // An active host needs an agent key; create one when it has none yet.
+    let agent_key = if input.monitoring == "active" && previous_key.is_none() {
+        Some(new_agent_key(&state, &tx, id, &name)?)
+    } else {
+        None
+    };
     tx.commit()?;
-    let host = load_hosts(&conn, Some(id), true)?.pop().ok_or(ApiError::NotFound)?;
+    let mut host = load_hosts(&conn, Some(id))?.pop().ok_or(ApiError::NotFound)?;
+    host["agent_key"] = json!(agent_key);
     Ok(Json(host))
 }
 
@@ -429,18 +446,78 @@ pub async fn delete_host(State(state): State<AppState>, user: CurrentUser, Path(
     Ok(Json(json!({ "ok": true })))
 }
 
-pub async fn regenerate_agent_token(
+fn set_agent_key(state: &AppState, user: &CurrentUser, id: i64, public_key: Option<&str>) -> ApiResult<String> {
+    let conn = state.db.conn();
+    let name: String = conn
+        .query_row("SELECT name FROM hosts WHERE id = ?1", params![id], |r| r.get(0))
+        .optional()?
+        .ok_or(ApiError::NotFound)?;
+    conn.execute("UPDATE hosts SET agent_public_key = ?1 WHERE id = ?2", params![public_key, id])?;
+    tracing::info!(
+        "user '{}' {} the agent key of host '{name}'",
+        user.username,
+        if public_key.is_some() { "set" } else { "removed" }
+    );
+    Ok(name)
+}
+
+/// Agent configuration values for a new keypair; the private key is returned only this once.
+fn agent_key_response(state: &AppState, hostname: &str, key: &Keypair) -> Value {
+    json!({
+        "hostname": hostname,
+        "private_key": key.private_key,
+        "public_key": key.public_key,
+        "server": agents::server_info(state),
+    })
+}
+
+/// Stores a new agent keypair for a host that is being created or switched to active monitoring.
+fn new_agent_key(state: &AppState, conn: &Connection, id: i64, hostname: &str) -> ApiResult<Value> {
+    let key = Keypair::generate()?;
+    conn.execute("UPDATE hosts SET agent_public_key = ?1 WHERE id = ?2", params![key.public_key, id])?;
+    Ok(agent_key_response(state, hostname, &key))
+}
+
+/// Generates a new keypair for the host's agent. The private key is returned only this once.
+pub async fn generate_agent_key(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(id): Path<i64>,
 ) -> ApiResult<Json<Value>> {
     user.require(Role::Editor)?;
-    let token = random_token(24);
-    let n = state.db.conn().execute("UPDATE hosts SET agent_token = ?1 WHERE id = ?2", params![token, id])?;
-    if n == 0 {
-        return Err(ApiError::NotFound);
-    }
-    Ok(Json(json!({ "agent_token": token })))
+    let key = Keypair::generate()?;
+    let hostname = set_agent_key(&state, &user, id, Some(&key.public_key))?;
+    Ok(Json(agent_key_response(&state, &hostname, &key)))
+}
+
+#[derive(Deserialize)]
+pub struct AgentKeyInput {
+    public_key: String,
+}
+
+/// Uses a public key generated on the agent (`monrustic-agent genkey`).
+pub async fn set_agent_public_key(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    Path(id): Path<i64>,
+    Json(input): Json<AgentKeyInput>,
+) -> ApiResult<Json<Value>> {
+    user.require(Role::Editor)?;
+    let key = agents::parse_public_key(&input.public_key)
+        .ok_or_else(|| ApiError::BadRequest("the public key must be 32 bytes, base64 encoded".into()))?;
+    set_agent_key(&state, &user, id, Some(&key))?;
+    Ok(Json(json!({ "public_key": key })))
+}
+
+pub async fn delete_agent_key(State(state): State<AppState>, user: CurrentUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
+    user.require(Role::Editor)?;
+    set_agent_key(&state, &user, id, None)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// The server's public key and agent ports, needed in the agent configuration.
+pub async fn agent_server(State(state): State<AppState>, _user: CurrentUser) -> Json<Value> {
+    Json(agents::server_info(&state))
 }
 
 // ---------------------------------------------------------------------------
@@ -457,7 +534,7 @@ pub struct GroupInput {
 }
 
 fn load_groups(conn: &Connection, only: Option<i64>) -> ApiResult<Vec<Value>> {
-    let hosts = load_hosts(conn, None, false)?;
+    let hosts = load_hosts(conn, None)?;
     let by_id: BTreeMap<i64, &Value> = hosts.iter().map(|h| (h["id"].as_i64().unwrap_or(0), h)).collect();
 
     let mut stmt = conn.prepare(

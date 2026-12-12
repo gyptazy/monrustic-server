@@ -163,6 +163,8 @@ h3 { font-size: 14px; }
 .tag.mode-active { border-color: var(--orange-line); color: var(--orange-2); background: var(--orange-dim); }
 .tag.mode-passive { color: var(--text-2); }
 .tag.role-admin { color: var(--orange-2); border-color: var(--orange-line); }
+.pre { white-space: pre-wrap; margin: 0; font: inherit; }
+.tag.kind-agent { color: var(--ok); }
 .tag.kind-script { color: var(--unknown); border-color: rgba(179, 140, 246, 0.35); }
 .counts { display: flex; gap: 6px; flex-wrap: wrap; }
 .counts .c { font-size: 11.5px; font-weight: 700; padding: 0 6px; border-radius: 4px; }

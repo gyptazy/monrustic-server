@@ -33,6 +33,13 @@ alerting:
   # alerting (recipients, SMTP relay, webhooks) is configured under Settings in the web interface.
   sendmail_path: /usr/sbin/sendmail
 
+agents:
+  # Addresses Monrustic agents connect to (Noise protocol over TCP). Whether agents may connect
+  # at all is set under Settings in the web interface.
+  listen:
+    - "0.0.0.0:7071"
+    - "[::]:7071"
+
 logging:
   # error, warn, info, debug or trace (RUST_LOG overrides this).
   level: info
