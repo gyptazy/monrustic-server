@@ -63,6 +63,27 @@ CREATE TABLE IF NOT EXISTS host_group_members (
     PRIMARY KEY (group_id, host_id)
 );
 
+-- Profile pictures uploaded by users.
+CREATE TABLE IF NOT EXISTS user_avatars (
+    user_id      INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    content_type TEXT NOT NULL,
+    data         BLOB NOT NULL,
+    updated_at   INTEGER NOT NULL
+);
+
+-- API keys for external tools. Only a SHA-256 hash of the key is stored.
+CREATE TABLE IF NOT EXISTS api_keys (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    prefix     TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    role       TEXT NOT NULL CHECK (role IN ('admin','editor','viewer')),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    last_used  INTEGER
+);
+
 -- Settings changed in the web interface (JSON values), overriding the config file.
 CREATE TABLE IF NOT EXISTS settings (
     key   TEXT PRIMARY KEY,

@@ -8,6 +8,9 @@ server: the check scheduler, the REST API and the embedded web interface.
 * Web interface on TCP/8080 (configurable), listening on IPv4 and IPv6
 * Internal user database with users, user groups and roles
   (`viewer`, `editor`, `admin`). Default login: **admin / password**. Change it after the first login.
+* Profile pictures: users upload their own under *My account*. When Gravatar is allowed under
+  *Settings*, users without an upload get their Gravatar; the server fetches it, so browsers never
+  contact Gravatar
 * Hosts, host groups and services, all managed from the web interface
 * Host dependencies (parents) and a **Map** of them showing each host's state and service health.
   A host is UP or DOWN based on its ICMP checks (or all of its services when it has none), and
@@ -125,11 +128,23 @@ params:
 
 ## REST API
 
-All endpoints live under `/api` and use the session cookie set by `POST /api/login`.
+All endpoints live under `/api`. The web interface uses the session cookie set by `POST /api/login`.
+External tools (Ansible, scripts) use an API key created under **My account → API keys**:
+
+```sh
+curl -H "Authorization: Bearer mrk_..." http://monrustic.example.com:8080/api/hosts
+```
+
+A key acts as its user, limited to the access level chosen for it (read only, read & write or
+admin) and never more than the user's own role. Keys can expire, are shown only once and are stored
+as a hash. They stop working when revoked or when the user is disabled. Keys cannot change the
+password, the profile or API keys.
 
 | Endpoint | Methods |
 |---|---|
-| `/api/login`, `/api/logout`, `/api/me`, `/api/me/password` | session handling |
+| `/api/login`, `/api/logout`, `/api/me`, `/api/me/password`, `/api/me/profile` | session and own account |
+| `/api/me/api-keys`, `/api/me/api-keys/{id}` | own API keys (web login only) |
+| `/api/me/avatar` (PUT image / DELETE), `/api/users/{id}/avatar` | profile pictures |
 | `/api/summary` | dashboard data |
 | `/api/hosts`, `/api/hosts/{id}`, `/api/hosts/{id}/agent-token`, `/api/os-types` | hosts |
 | `/api/hostgroups`, `/api/hostgroups/{id}` | host groups |

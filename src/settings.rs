@@ -31,6 +31,9 @@ pub struct Settings {
     pub agents_enabled: bool,
     /// Days of check history (states, messages and metrics) to keep.
     pub history_retention_days: i64,
+    /// Use Gravatar for users without an uploaded profile picture.
+    #[serde(default)]
+    pub gravatar_enabled: bool,
 }
 
 impl Settings {
@@ -48,6 +51,7 @@ impl Settings {
             listen_addresses: addresses,
             agents_enabled: true,
             history_retention_days: config.scheduler.history_retention_days,
+            gravatar_enabled: false,
         }
     }
 

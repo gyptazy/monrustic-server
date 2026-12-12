@@ -35,6 +35,8 @@ pub struct SettingsInput {
     listen_addresses: Vec<String>,
     agents_enabled: bool,
     history_retention_days: i64,
+    #[serde(default)]
+    gravatar_enabled: bool,
 }
 
 pub async fn update_settings(
@@ -59,6 +61,7 @@ pub async fn update_settings(
         listen_addresses: addresses,
         agents_enabled: input.agents_enabled,
         history_retention_days: input.history_retention_days,
+        gravatar_enabled: input.gravatar_enabled,
     };
     new.validate().map_err(ApiError::BadRequest)?;
     let old = state.settings.get();
@@ -74,12 +77,16 @@ pub async fn update_settings(
     new.save(&state.db).map_err(ApiError::Internal)?;
     state.settings.set(new.clone());
     tracing::info!(
-        "user '{}' changed settings: listen {:?}, agents {}, history {} days",
+        "user '{}' changed settings: listen {:?}, agents {}, history {} days, gravatar {}",
         user.username,
         new.socket_addrs(),
         if new.agents_enabled { "allowed" } else { "denied" },
-        new.history_retention_days
+        new.history_retention_days,
+        if new.gravatar_enabled { "on" } else { "off" }
     );
+    if new.gravatar_enabled != old.gravatar_enabled {
+        super::avatars::clear_cache();
+    }
     if new.history_retention_days < old.history_retention_days {
         let db = state.db.clone();
         let days = new.history_retention_days;

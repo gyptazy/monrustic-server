@@ -7,6 +7,7 @@ use axum::{extract::FromRequestParts, http::request::Parts};
 use rand::RngCore;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use crate::{
     api::ApiError,
@@ -15,6 +16,7 @@ use crate::{
 };
 
 pub const SESSION_COOKIE: &str = "monrustic_session";
+pub const API_KEY_PREFIX: &str = "mrk_";
 pub const DEFAULT_ADMIN_USER: &str = "admin";
 pub const DEFAULT_ADMIN_PASSWORD: &str = "password";
 
@@ -27,6 +29,14 @@ pub enum Role {
 }
 
 impl Role {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Viewer => "viewer",
+            Role::Editor => "editor",
+            Role::Admin => "admin",
+        }
+    }
+
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "viewer" => Some(Role::Viewer),
@@ -55,6 +65,19 @@ pub fn random_token(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
     rand::thread_rng().fill_bytes(&mut buf);
     buf.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Creates a new API key and returns (full key, display prefix, hash to store).
+pub fn new_api_key() -> (String, String, String) {
+    let key = format!("{API_KEY_PREFIX}{}", random_token(24));
+    let prefix = key[..API_KEY_PREFIX.len() + 8].to_string();
+    let hash = hash_api_key(&key);
+    (key, prefix, hash)
+}
+
+/// API keys are long random values, so a plain SHA-256 is enough to store them safely.
+pub fn hash_api_key(key: &str) -> String {
+    Sha256::digest(key.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Creates the default administrator on an empty user database.
@@ -128,8 +151,12 @@ pub struct CurrentUser {
     pub username: String,
     pub display_name: String,
     pub role: Role,
+    /// Session token; empty for requests authenticated with an API key.
     #[serde(skip)]
     pub token: String,
+    /// Set when the request was authenticated with an API key.
+    #[serde(skip)]
+    pub api_key: Option<i64>,
 }
 
 impl CurrentUser {
@@ -140,12 +167,60 @@ impl CurrentUser {
             Err(ApiError::Forbidden)
         }
     }
+
+    /// Account management (password, profile, API keys) needs an interactive login,
+    /// so a leaked API key cannot be used to take over the account.
+    pub fn require_session(&self) -> Result<(), ApiError> {
+        match self.api_key {
+            None => Ok(()),
+            Some(_) => Err(ApiError::BadRequest("this action is not available with an API key; sign in to the web interface".into())),
+        }
+    }
+}
+
+fn bearer_token(parts: &Parts) -> Option<String> {
+    let value = parts.headers.get(axum::http::header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.trim().split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim().to_string())
+}
+
+fn user_from_api_key(state: &AppState, key: &str) -> Result<CurrentUser, ApiError> {
+    let ts = now();
+    let row = {
+        let conn = state.db.conn();
+        conn.query_row(
+            "SELECT k.id, k.role, k.last_used, u.id, u.username, u.display_name FROM api_keys k JOIN users u ON u.id = k.user_id
+             WHERE k.token_hash = ?1 AND (k.expires_at IS NULL OR k.expires_at > ?2) AND u.enabled = 1",
+            params![hash_api_key(key), ts],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            },
+        )
+        .optional()?
+    };
+    let (key_id, key_role, last_used, id, username, display_name) = row.ok_or(ApiError::Unauthorized)?;
+    if last_used.map_or(true, |t| ts - t >= 60) {
+        state.db.conn().execute("UPDATE api_keys SET last_used = ?1 WHERE id = ?2", params![ts, key_id])?;
+    }
+    // A key never grants more than the user currently has.
+    let role = effective_role(&state.db, id)?.min(Role::parse(&key_role).unwrap_or(Role::Viewer));
+    Ok(CurrentUser { id, username, display_name, role, token: String::new(), api_key: Some(key_id) })
 }
 
 impl FromRequestParts<AppState> for CurrentUser {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        if let Some(key) = bearer_token(parts) {
+            return user_from_api_key(state, &key);
+        }
         let token = session_token_from_parts(parts).ok_or(ApiError::Unauthorized)?;
         let user = {
             let conn = state.db.conn();
@@ -159,6 +234,6 @@ impl FromRequestParts<AppState> for CurrentUser {
         };
         let (id, username, display_name) = user.ok_or(ApiError::Unauthorized)?;
         let role = effective_role(&state.db, id)?;
-        Ok(CurrentUser { id, username, display_name, role, token })
+        Ok(CurrentUser { id, username, display_name, role, token, api_key: None })
     }
 }

@@ -25,6 +25,24 @@ pub fn validate_password(pw: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Accepts an empty value or a plausible address (local@domain.tld); returns it trimmed.
+pub fn validate_email(email: &str) -> ApiResult<String> {
+    let e = email.trim();
+    if e.is_empty() {
+        return Ok(String::new());
+    }
+    let valid = e.len() <= 254
+        && !e.chars().any(|c| c.is_whitespace() || c.is_control())
+        && e.split_once('@').is_some_and(|(local, domain)| {
+            !local.is_empty() && !domain.contains('@') && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+        });
+    if valid {
+        Ok(e.to_string())
+    } else {
+        Err(ApiError::BadRequest(format!("'{e}' is not a valid email address")))
+    }
+}
+
 fn validate_role(role: &str) -> ApiResult<()> {
     Role::parse(role).map(|_| ()).ok_or_else(|| ApiError::BadRequest("role must be admin, editor or viewer".into()))
 }
@@ -63,7 +81,7 @@ fn set_memberships(conn: &Connection, user_id: i64, groups: &[i64]) -> ApiResult
     Ok(())
 }
 
-fn load_users(conn: &Connection) -> ApiResult<Vec<Value>> {
+fn load_users(state: &AppState, conn: &Connection) -> ApiResult<Vec<Value>> {
     let mut members: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
     {
         let mut stmt = conn.prepare("SELECT user_id, group_id FROM user_group_members")?;
@@ -73,15 +91,18 @@ fn load_users(conn: &Connection) -> ApiResult<Vec<Value>> {
         }
     }
     let mut stmt = conn.prepare(
-        "SELECT id, username, display_name, email, role, enabled, created_at, last_login FROM users ORDER BY username COLLATE NOCASE",
+        "SELECT u.id, u.username, u.display_name, u.email, u.role, u.enabled, u.created_at, u.last_login, a.updated_at
+         FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id ORDER BY u.username COLLATE NOCASE",
     )?;
     let rows = stmt.query_map([], |r| {
         let id: i64 = r.get(0)?;
+        let email: String = r.get(3)?;
         Ok(json!({
             "id": id,
             "username": r.get::<_, String>(1)?,
             "display_name": r.get::<_, String>(2)?,
-            "email": r.get::<_, String>(3)?,
+            "avatar_url": super::avatars::avatar_url(state, id, &email, r.get::<_, Option<i64>>(8)?),
+            "email": email,
             "role": r.get::<_, String>(4)?,
             "enabled": r.get::<_, bool>(5)?,
             "created_at": r.get::<_, i64>(6)?,
@@ -95,7 +116,7 @@ fn load_users(conn: &Connection) -> ApiResult<Vec<Value>> {
 pub async fn list_users(State(state): State<AppState>, user: CurrentUser) -> ApiResult<Json<Value>> {
     user.require(Role::Admin)?;
     let conn = state.db.conn();
-    Ok(Json(json!(load_users(&conn)?)))
+    Ok(Json(json!(load_users(&state, &conn)?)))
 }
 
 #[derive(Deserialize)]
@@ -137,7 +158,7 @@ pub async fn create_user(
     tx.execute(
         "INSERT INTO users (username, display_name, email, password_hash, role, enabled, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![username, input.display_name.trim(), input.email.trim(), hash, input.role, input.enabled, now()],
+        params![username, input.display_name.trim(), validate_email(&input.email)?, hash, input.role, input.enabled, now()],
     )?;
     let id = tx.last_insert_rowid();
     set_memberships(&tx, id, &input.groups)?;
@@ -165,7 +186,7 @@ pub async fn update_user(
     let tx = conn.transaction()?;
     let n = tx.execute(
         "UPDATE users SET username = ?1, display_name = ?2, email = ?3, role = ?4, enabled = ?5 WHERE id = ?6",
-        params![username, input.display_name.trim(), input.email.trim(), input.role, input.enabled, id],
+        params![username, input.display_name.trim(), validate_email(&input.email)?, input.role, input.enabled, id],
     )?;
     if n == 0 {
         return Err(ApiError::NotFound);

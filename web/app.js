@@ -106,6 +106,22 @@ const ICON = {
 /* ---------- small render helpers ---------- */
 
 const badge = (st) => `<span class="badge st-${esc(st)}">${esc(st)}</span>`;
+/** Profile picture, or the initial when there is none (or it fails to load, see the error listener). */
+function avatar(u, cls = '') {
+  const letter = esc((u.display_name || u.username || '?').slice(0, 1));
+  return u.avatar_url
+    ? `<img class="avatar avatar-img ${cls}" src="${esc(u.avatar_url)}" alt="" data-letter="${letter}">`
+    : `<span class="avatar ${cls}">${letter}</span>`;
+}
+
+function renderUserChip() {
+  const chip = $('.user-chip');
+  if (!chip) return;
+  const dd = $('.dropdown', chip);
+  chip.innerHTML = `${avatar(state.me)}<span class="hide-sm">${esc(state.me.display_name || state.me.username)}</span>`;
+  if (dd) chip.appendChild(dd);
+}
+
 const hostStateTag = (st) => `<span class="tag hs-${esc(st)}">${esc(st)}</span>`;
 const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`;
 const modeTag = (m) => `<span class="tag mode-${esc(m)}">${m === 'active' ? 'Active' : 'Passive'}</span>`;
@@ -222,10 +238,7 @@ function renderShell() {
           <div class="crumbs" id="crumbs"></div>
           <div class="grow"></div>
           <div class="refresh-ind hide-sm" title="Views refresh automatically"><span class="pulse"></span>Live</div>
-          <div class="user-chip" data-act="user-menu">
-            <span class="avatar">${esc((me.display_name || me.username).slice(0, 1))}</span>
-            <span class="hide-sm">${esc(me.display_name || me.username)}</span>
-          </div>
+          <div class="user-chip" data-act="user-menu">${avatar(me)}<span class="hide-sm">${esc(me.display_name || me.username)}</span></div>
         </header>
         <div class="content">
           <div id="banner"></div>
@@ -417,7 +430,7 @@ const ACTIONS = {
     d.className = 'dropdown';
     d.innerHTML = `
       <div class="meta">Signed in as <b>${esc(state.me.username)}</b><br>Role: ${esc(state.me.role)}</div>
-      <a href="#/account">Account &amp; password</a>
+      <a href="#/account">My account &amp; API keys</a>
       <button data-act="logout">Sign out</button>`;
     el.appendChild(d);
   },
@@ -434,6 +447,19 @@ const ACTIONS = {
     $('#settings-fields').innerHTML = settingsForm(state.settingsData.defaults);
     toast('Loaded the config file values - save to apply them');
   },
+  'avatar-upload': () => $('#avatar-file').click(),
+  'avatar-remove': async () => {
+    Object.assign(state.me, await api('DELETE', '/api/me/avatar'));
+    renderUserChip();
+    renderAvatarBox();
+    toast('Profile picture removed', 'ok');
+  },
+  'apikey-add': () => apiKeyForm(),
+  'apikey-delete': (el) => confirmDialog('Revoke API key?', `Tools using <b>${esc(el.dataset.name)}</b> lose access immediately.`, async () => {
+    await api('DELETE', `/api/me/api-keys/${el.dataset.id}`);
+    toast('API key revoked', 'ok');
+    await refreshApiKeys();
+  }, 'Revoke'),
   'update-check': async (el) => {
     el.disabled = true;
     try {
@@ -456,7 +482,23 @@ const ACTIONS = {
     render(true);
   }, 'Regenerate'),
   'copy': async (el) => {
-    try { await navigator.clipboard.writeText(el.dataset.value); toast('Copied to clipboard', 'ok'); } catch (_) { toast('Copy failed', 'error'); }
+    const text = el.dataset.value;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch (_) {
+      // The clipboard API needs HTTPS; plain HTTP falls back to a temporary text field.
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.className = 'offscreen';
+      (el.closest('.modal') || document.body).appendChild(ta);
+      ta.select();
+      try { ok = document.execCommand('copy'); } catch (_e) { ok = false; }
+      ta.remove();
+    }
+    toast(ok ? 'Copied to clipboard' : 'Copy failed - select the text and copy it manually', ok ? 'ok' : 'error');
   },
   'group-add': () => hostGroupForm(null),
   'group-edit': async (el) => hostGroupForm(await api('GET', `/api/hostgroups/${el.dataset.id}`)),
@@ -521,11 +563,27 @@ const ACTIONS = {
   'nav': (el) => { location.hash = el.dataset.href; },
 };
 
+// Profile pictures that cannot be loaded (e.g. no Gravatar for the address) fall back to the initial.
+document.addEventListener('error', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains('avatar-img')) return;
+  const span = document.createElement('span');
+  span.className = img.className.replace('avatar-img', '').trim();
+  span.textContent = img.dataset.letter || '?';
+  img.replaceWith(span);
+}, true);
+
 document.addEventListener('click', async (e) => {
   // Close open dropdowns when clicking elsewhere.
   $$('.dropdown').forEach((d) => { if (!d.parentElement.contains(e.target)) d.remove(); });
   const el = e.target.closest('[data-act]');
   if (!el) return;
+  // A plain link inside an action element (e.g. the user menu) navigates normally.
+  const link = e.target.closest('a[href]');
+  if (link && link !== el && el.contains(link)) {
+    $$('.dropdown').forEach((d) => d.remove());
+    return;
+  }
   const fn = ACTIONS[el.dataset.act];
   if (!fn) return;
   e.preventDefault();
@@ -1034,6 +1092,11 @@ function settingsForm(s) {
       <div class="field">${checkbox('agents_enabled', 'Allow Monrustic agents to connect', s.agents_enabled)}
         <div class="help">Agents report the results of hosts using active monitoring. When not allowed, every agent request is denied.
         Agents are not available yet; this setting takes effect once they are.</div></div>
+      <h3 class="form-section">Users</h3>
+      <div class="field">${checkbox('gravatar_enabled', 'Allow Gravatar profile pictures', s.gravatar_enabled)}
+        <div class="help">Users without an uploaded picture get the Gravatar of their email address. Monrustic fetches the pictures
+        itself, so browsers do not contact Gravatar, but the server sends a hash of each email address to gravatar.com.
+        Users can always upload their own picture.</div></div>
       <h3 class="form-section">History</h3>
       ${field('Keep history (days)', `<input class="input" type="number" name="history_retention_days" min="1" max="3650" required value="${esc(s.history_retention_days)}">`,
         'Check results with their states, messages and metrics older than this are deleted to save space. Shortening it cleans up right away.', true)}
@@ -1081,6 +1144,7 @@ async function viewSettings(_p, _q, refresh) {
       listen_addresses: mode[2] || f.listen_addresses.value.split(/[\s,]+/).filter(Boolean),
       agents_enabled: f.agents_enabled.checked,
       history_retention_days: Number(f.history_retention_days.value),
+      gravatar_enabled: f.gravatar_enabled.checked,
     };
     const before = state.settingsData.settings;
     const moved = body.port !== before.port || [...body.listen_addresses].sort().join() !== [...before.listen_addresses].sort().join();
@@ -1090,7 +1154,8 @@ async function viewSettings(_p, _q, refresh) {
       try {
         const saved = await api('PUT', '/api/settings', body);
         state.settingsData = saved;
-        state.me.agents_enabled = saved.settings.agents_enabled;
+        state.me = await api('GET', '/api/me');
+        renderUserChip();
         $('#active-listeners').innerHTML = saved.listeners.map((l) => `<div class="mono listener">${esc(l)}</div>`).join('');
         toast('Settings saved', 'ok');
         if (!moved) return;
@@ -1542,7 +1607,7 @@ async function viewUsers() {
     <div class="card"><div class="table-wrap"><table class="tbl"><thead><tr>
       <th>User</th><th class="hide-sm">E-mail</th><th>Role</th><th class="hide-sm">Groups</th><th class="hide-sm">Last login</th><th></th></tr></thead><tbody>
       ${users.map((u) => `<tr class="${u.enabled ? '' : 'disabled'}">
-        <td><div class="name-cell"><span class="avatar">${esc((u.display_name || u.username).slice(0, 1))}</span><div>${esc(u.username)}<div class="addr">${esc(u.display_name)}</div></div></div></td>
+        <td><div class="name-cell">${avatar(u)}<div>${esc(u.username)}<div class="addr">${esc(u.display_name)}</div></div></div></td>
         <td class="hide-sm">${esc(u.email) || '<span class="muted">—</span>'}</td>
         <td><span class="tag role-${esc(u.role)}">${esc(u.role)}</span>${u.enabled ? '' : '<span class="tag">disabled</span>'}</td>
         <td class="hide-sm">${u.groups.map((g) => `<span class="tag">${esc(gname[g] || g)}</span>`).join('') || '<span class="muted">—</span>'}</td>
@@ -1636,24 +1701,172 @@ async function userGroupForm(group) {
  * Account
  * ==================================================================== */
 
+const KEY_ACCESS = [
+  ['viewer', 'Read only'],
+  ['editor', 'Read & write'],
+  ['admin', 'Full admin access'],
+];
+const ROLE_RANK = { viewer: 0, editor: 1, admin: 2 };
+
+function apiKeysTable(keys) {
+  if (!keys.length) return emptyState('No API keys yet. Create one to use the Monrustic API from tools like Ansible or scripts.');
+  return `<div class="table-wrap"><table class="tbl"><thead><tr>
+      <th>Name</th><th>Key</th><th>Access</th><th class="hide-sm">Created</th><th class="hide-sm">Last used</th><th>Expires</th><th></th></tr></thead><tbody>
+    ${keys.map((k) => `<tr class="${k.expired ? 'disabled' : ''}">
+      <td class="nowrap"><b>${esc(k.name)}</b></td>
+      <td class="mono nowrap">${esc(k.prefix)}…</td>
+      <td><span class="tag role-${esc(k.role)}">${esc((KEY_ACCESS.find(([r]) => r === k.role) || [, k.role])[1])}</span></td>
+      <td class="nowrap muted hide-sm">${fmtTime(k.created_at)}</td>
+      <td class="nowrap muted hide-sm">${k.last_used ? ago(k.last_used) : 'never'}</td>
+      <td class="nowrap ${k.expired ? 'text-crit' : 'muted'}">${k.expired ? 'expired' : k.expires_at ? fmtTime(k.expires_at) : 'never'}</td>
+      <td><div class="row-actions">${iconBtn('apikey-delete', 'trash', 'Revoke', `data-id="${k.id}" data-name="${esc(k.name)}"`, 'btn-danger')}</div></td>
+    </tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+async function refreshApiKeys() {
+  const keys = await api('GET', '/api/me/api-keys');
+  if ($('#api-keys')) $('#api-keys').innerHTML = apiKeysTable(keys);
+  if ($('#api-key-count')) $('#api-key-count').textContent = keys.length;
+}
+
+function apiKeyForm() {
+  const allowed = KEY_ACCESS.filter(([r]) => ROLE_RANK[r] <= ROLE_RANK[state.me.role]);
+  openModal({
+    title: 'Create API key',
+    submitLabel: 'Create key',
+    body: `
+      ${field('Name', textInput('name', '', 'required maxlength="64" placeholder="ansible-prod"'), 'What the key is used for.', true)}
+      <div class="form-row">
+        ${field('Access', selectInput('role', allowed, 'viewer'), 'Never more than your own role allows.')}
+        ${field('Expires', selectInput('expires_days', [[30, 'in 30 days'], [90, 'in 90 days'], [365, 'in 1 year'], [0, 'never']], 90))}
+      </div>`,
+    onSubmit: async (f) => {
+      const k = await api('POST', '/api/me/api-keys', { name: f.name.value, role: f.role.value, expires_days: Number(f.expires_days.value) });
+      await refreshApiKeys();
+      setTimeout(() => showNewApiKey(k), 0);
+    },
+  });
+}
+
+function showNewApiKey(k) {
+  const example = `curl -H "Authorization: Bearer ${k.key}" ${location.origin}/api/hosts`;
+  openModal({
+    title: `API key "${k.name}" created`,
+    submitLabel: 'Done',
+    wide: true,
+    body: `
+      <div class="info-box"><h3>Copy the key now</h3>It is shown only this once. Monrustic stores only a hash of it; if you lose it, create a new key.</div>
+      <div class="field section-gap"><span class="label">API key</span>
+        <div class="token-box"><span class="grow mono">${esc(k.key)}</span>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(k.key)}"`)}</div></div>
+      <div class="field"><span class="label">Example</span>
+        <div class="token-box"><span class="grow mono small">${esc(example)}</span>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(example)}"`)}</div></div>`,
+    onSubmit: async () => {},
+  });
+}
+
+function renderAvatarBox() {
+  const box = $('#avatar-box');
+  if (!box) return;
+  const me = state.me;
+  let text;
+  if (me.avatar_source === 'upload') text = 'Your uploaded picture.';
+  else if (me.avatar_source === 'gravatar') text = `Gravatar of <b>${esc(me.email)}</b> (shows your initial if there is none). Upload a picture to use your own instead.`;
+  else if (me.gravatar_enabled) text = 'Upload a picture, or add an email address that has a Gravatar.';
+  else text = 'Upload a picture; otherwise your initial is shown.';
+  box.innerHTML = `${avatar(me, 'avatar-lg')}
+    <div class="grow"><div class="avatar-text muted">${text}</div>
+      <div class="avatar-actions">${btn('avatar-upload', 'Upload picture', 'plus', 'btn-sm')}
+      ${me.avatar_source === 'upload' ? btn('avatar-remove', 'Remove', 'trash', 'btn-sm btn-ghost') : ''}</div></div>`;
+}
+
+/** Crops the picture to a centred square, scales it to 256x256 and uploads it as PNG. */
+async function uploadAvatar(file) {
+  if (!/^image\/(png|jpeg|webp|gif)$/.test(file.type)) throw new Error('Choose a PNG, JPEG, WebP or GIF picture');
+  if (file.size > 15 * 1024 * 1024) throw new Error('The picture is too large');
+  const dataUrl = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(new Error('Cannot read the picture'));
+    r.readAsDataURL(file);
+  });
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode().catch(() => { throw new Error('This file is not a picture the browser can read'); });
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 256;
+  canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 256, 256);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  const res = await fetch('/api/me/avatar', { method: 'PUT', headers: { 'Content-Type': 'image/png' }, body: blob, credentials: 'same-origin' });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Upload failed (HTTP ${res.status})`);
+  return data;
+}
+
 async function viewAccount(_p, _q, refresh) {
   if (refresh) return;
-  setCrumbs([['Account']]);
+  setCrumbs([['My account']]);
   const me = state.me;
+  const keys = await api('GET', '/api/me/api-keys');
   $('#view').innerHTML = `
-    ${pageHead('Account', 'Your profile and password')}
+    ${pageHead('My account', 'Your profile, password and API keys')}
     <div class="grid grid-2">
-      <div class="card"><div class="card-head"><h2>Profile</h2></div><div class="card-body">
-        <dl class="kv"><dt>Username</dt><dd>${esc(me.username)}</dd><dt>Display name</dt><dd>${esc(me.display_name) || '—'}</dd><dt>Role</dt><dd><span class="tag role-${esc(me.role)}">${esc(me.role)}</span></dd></dl>
-      </div></div>
-      <form class="card" id="pw-form"><div class="card-head"><h2>Change password</h2></div><div class="card-body">
+      <form class="card" id="profile-form" novalidate><div class="card-head"><h2>Profile</h2><span class="tag role-${esc(me.role)}">${esc(me.role)}</span></div><div class="card-body">
+        <div id="profile-error"></div>
+        <div class="avatar-box" id="avatar-box"></div>
+        <input type="file" id="avatar-file" class="hidden" accept="image/png,image/jpeg,image/webp,image/gif">
+        ${field('Username', textInput('username', me.username, 'disabled'), 'Only an administrator can change the username.')}
+        ${field('Display name', textInput('display_name', me.display_name, 'maxlength="128" autocomplete="name"'))}
+        ${field('Email', `<input class="input" type="email" name="email" value="${esc(me.email || '')}" maxlength="254" autocomplete="email" placeholder="you@example.com">`, 'Used for notifications in the future.')}
+        <button class="btn btn-primary" type="submit">${ICON.check}<span>Save profile</span></button>
+      </div></form>
+      <form class="card" id="pw-form" novalidate><div class="card-head"><h2>Change password</h2></div><div class="card-body">
         <div id="pw-error"></div>
         ${field('Current password', '<input class="input" type="password" name="current" autocomplete="current-password" required>')}
-        ${field('New password', '<input class="input" type="password" name="new1" autocomplete="new-password" required>', 'At least 8 characters')}
+        ${field('New password', '<input class="input" type="password" name="new1" autocomplete="new-password" required>', 'At least 8 characters. Your other sessions are signed out.')}
         ${field('Repeat new password', '<input class="input" type="password" name="new2" autocomplete="new-password" required>')}
         <button class="btn btn-primary" type="submit">${ICON.key}<span>Change password</span></button>
       </div></form>
+    </div>
+    <div class="card section-gap">
+      <div class="card-head"><h2>API keys</h2><span class="muted" id="api-key-count">${keys.length}</span>
+        <div class="actions">${btn('apikey-add', 'Create API key', 'plus', 'btn-primary btn-sm')}</div></div>
+      <div class="card-body api-help muted">Use API keys to access the <span class="mono">/api</span> endpoints from external tools such as Ansible:
+        send <span class="mono">Authorization: Bearer &lt;key&gt;</span>. A key acts as you, limited to its access level.
+        Keys cannot change your password, profile or API keys.</div>
+      <div id="api-keys">${apiKeysTable(keys)}</div>
     </div>`;
+
+  renderAvatarBox();
+  $('#avatar-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const saved = await uploadAvatar(file);
+      Object.assign(state.me, saved);
+      renderUserChip();
+      renderAvatarBox();
+      toast('Profile picture updated', 'ok');
+    } catch (ex) {
+      toast(ex.message, 'error');
+    }
+  });
+  $('#profile-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    $('#profile-error').innerHTML = '';
+    try {
+      const saved = await api('PUT', '/api/me/profile', { display_name: f.display_name.value, email: f.email.value });
+      Object.assign(state.me, saved);
+      renderUserChip();
+      renderAvatarBox();
+      toast('Profile saved', 'ok');
+    } catch (ex) {
+      $('#profile-error').innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+    }
+  });
   $('#pw-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;

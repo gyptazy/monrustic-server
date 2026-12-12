@@ -72,10 +72,21 @@ pub async fn logout(State(state): State<AppState>, user: CurrentUser) -> ApiResu
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> ApiResult<Json<Value>> {
     let default_pw = uses_default_password(&state, user.id)?;
+    let (email, uploaded_at): (String, Option<i64>) = state.db.conn().query_row(
+        "SELECT u.email, a.updated_at FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id WHERE u.id = ?1",
+        params![user.id],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let avatar_url = super::avatars::avatar_url(&state, user.id, &email, uploaded_at);
+    let avatar_source = if uploaded_at.is_some() { "upload" } else if avatar_url.is_some() { "gravatar" } else { "none" };
     Ok(Json(json!({
         "id": user.id,
         "username": user.username,
         "display_name": user.display_name,
+        "email": email,
+        "avatar_url": avatar_url,
+        "avatar_source": avatar_source,
+        "gravatar_enabled": state.settings.get().gravatar_enabled,
         "role": user.role,
         "default_password": default_pw,
         "version": env!("CARGO_PKG_VERSION"),
@@ -94,6 +105,7 @@ pub async fn change_password(
     user: CurrentUser,
     Json(req): Json<PasswordChange>,
 ) -> ApiResult<Json<Value>> {
+    user.require_session()?;
     let hash: String =
         state.db.conn().query_row("SELECT password_hash FROM users WHERE id = ?1", params![user.id], |r| r.get(0))?;
     if !auth::verify_password(&req.current_password, &hash) {

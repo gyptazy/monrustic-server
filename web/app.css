@@ -372,3 +372,17 @@ textarea.input { height: auto; min-height: 70px; padding: 8px 11px; resize: vert
 #settings-form .form-section:first-of-type { margin-top: 0; }
 .card-foot { display: flex; gap: 10px; align-items: center; padding: 14px 18px; border-top: 1px solid var(--border); }
 .listener { padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--black); margin-bottom: 6px; }
+
+/* ---------- Account ---------- */
+.api-help { font-size: 13px; border-bottom: 1px solid var(--border); }
+.text-crit { color: var(--critical); }
+.token-box .small { font-size: 12px; word-break: break-all; }
+.offscreen { position: fixed; left: -9999px; top: 0; opacity: 0; }
+.input:disabled { color: var(--muted); background: var(--panel-2); cursor: not-allowed; }
+
+/* ---------- Avatars ---------- */
+img.avatar { object-fit: cover; padding: 0; background: var(--panel-3); flex: none; }
+.avatar.avatar-lg { width: 72px; height: 72px; font-size: 28px; }
+.avatar-box { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; padding-bottom: 18px; border-bottom: 1px solid var(--border); }
+.avatar-text { font-size: 13px; margin-bottom: 8px; }
+.avatar-actions { display: flex; gap: 8px; flex-wrap: wrap; }

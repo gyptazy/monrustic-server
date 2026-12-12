@@ -1,3 +1,5 @@
+mod account;
+mod avatars;
 mod hosts;
 mod services;
 mod session;
@@ -8,7 +10,7 @@ mod users;
 use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use serde_json::json;
@@ -109,6 +111,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/logout", post(session::logout))
         .route("/api/me", get(session::me))
         .route("/api/me/password", post(session::change_password))
+        .route("/api/me/profile", put(account::update_profile))
+        .route("/api/me/avatar", put(avatars::upload).delete(avatars::remove))
+        .route("/api/users/{id}/avatar", get(avatars::get))
+        .route("/api/me/api-keys", get(account::list_api_keys).post(account::create_api_key))
+        .route("/api/me/api-keys/{id}", delete(account::delete_api_key))
         .route("/api/summary", get(session::summary))
         .route("/api/settings", get(settings::get_settings).put(settings::update_settings))
         .route("/api/about", get(updates::about))
