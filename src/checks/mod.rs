@@ -414,7 +414,7 @@ impl Registry {
             Arc::new(database::Postgres),
             Arc::new(ssh::Ssh),
             Arc::new(dnszone::DnsZone),
-            Arc::new(proxmox::Proxmox),
+            Arc::new(proxmox::ProxmoxVe),
         ];
         for p in builtins {
             plugins.insert(p.info().id, p);

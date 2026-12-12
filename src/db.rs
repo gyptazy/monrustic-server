@@ -108,6 +108,8 @@ impl Db {
             "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
         )?;
         conn.execute_batch(SCHEMA)?;
+        // The Proxmox check was renamed from `proxmox` to `proxmox_ve`.
+        conn.execute("UPDATE services SET check_type = 'proxmox_ve' WHERE check_type = 'proxmox'", [])?;
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 

@@ -1,4 +1,4 @@
-//! Proxmox VE cluster check via the REST API: quorum and node availability.
+//! Proxmox VE check via the REST API: quorum, node availability and HA maintenance mode.
 
 use std::{
     net::{IpAddr, SocketAddr},
@@ -10,15 +10,18 @@ use serde_json::Value;
 
 use super::{clean_address, resolve, CheckContext, CheckPlugin, CheckResult, ParamSpec, PluginInfo, Status};
 
-pub struct Proxmox;
+pub struct ProxmoxVe;
+
+/// Authentication header for API requests.
+struct Auth(&'static str, String);
 
 #[async_trait]
-impl CheckPlugin for Proxmox {
+impl CheckPlugin for ProxmoxVe {
     fn info(&self) -> PluginInfo {
         PluginInfo {
-            id: "proxmox".into(),
+            id: "proxmox_ve".into(),
             name: "Proxmox VE".into(),
-            description: "Connects to the Proxmox VE API and checks cluster quorum and that all nodes are online. Needs Sys.Audit on / (e.g. the PVEAuditor role).".into(),
+            description: "Connects to the Proxmox VE API and checks cluster quorum, that all nodes are online and that the node is not in HA maintenance mode. Needs Sys.Audit on / (e.g. the PVEAuditor role).".into(),
             kind: "builtin",
             params: vec![
                 ParamSpec::number("port", "Port", 8006.0, ""),
@@ -26,6 +29,7 @@ impl CheckPlugin for Proxmox {
                 ParamSpec::password("token_secret", "API token secret", ""),
                 ParamSpec::string("username", "Username", "", "Alternative to an API token, e.g. monitoring@pve."),
                 ParamSpec::password("password", "Password", ""),
+                ParamSpec::string("node", "Node name", "", "Proxmox node to check for maintenance mode. Empty: the node answering the API (this host)."),
                 ParamSpec::boolean("verify_tls", "Verify TLS certificate", false, "Proxmox uses self-signed certificates by default."),
                 ParamSpec::number("expected_nodes", "Expected nodes", 0.0, "CRITICAL when the cluster has fewer nodes. 0 disables."),
                 ParamSpec::select("offline_state", "Offline node state", &["critical", "warning"], "critical", "State when a node is offline."),
@@ -67,9 +71,8 @@ impl CheckPlugin for Proxmox {
         let started = Instant::now();
         let token_id = ctx.str("token_id");
         let username = ctx.str("username");
-        let mut req = client.get(format!("{base}/cluster/status"));
-        if !token_id.is_empty() {
-            req = req.header("Authorization", format!("PVEAPIToken={token_id}={}", ctx.str("token_secret")));
+        let auth = if !token_id.is_empty() {
+            Auth("Authorization", format!("PVEAPIToken={token_id}={}", ctx.str("token_secret")))
         } else if !username.is_empty() {
             let login = client
                 .post(format!("{base}/access/ticket"))
@@ -87,32 +90,44 @@ impl CheckPlugin for Proxmox {
             let Some(ticket) = ticket else {
                 return CheckResult::critical(format!("{base}: login as '{username}' failed (no ticket returned)"));
             };
-            req = req.header("Cookie", format!("PVEAuthCookie={ticket}"));
+            Auth("Cookie", format!("PVEAuthCookie={ticket}"))
         } else {
             return CheckResult::unknown("configure an API token or username/password");
-        }
-
-        let resp = match req.send().await {
-            Ok(r) => r,
-            Err(e) => return CheckResult::critical(format!("{base}: {}", error_chain(&e))),
         };
-        let code = resp.status();
-        if code.as_u16() == 401 {
-            return CheckResult::critical(format!("{base}: authentication failed (HTTP 401)"));
-        }
-        if code.as_u16() == 403 {
-            return CheckResult::critical(format!("{base}: permission denied - the user/token needs Sys.Audit on /"));
-        }
-        if !code.is_success() {
-            return CheckResult::critical(format!("{base}/cluster/status: HTTP {code}"));
-        }
-        let body: Value = match resp.bytes().await.map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice(&b).map_err(|e| e.to_string())) {
+
+        let (cluster, ha) = tokio::join!(
+            get(&client, &auth, &base, "/cluster/status"),
+            get(&client, &auth, &base, "/cluster/ha/status/current"),
+        );
+        let cluster = match cluster {
             Ok(v) => v,
-            Err(e) => return CheckResult::unknown(format!("invalid API response: {e}")),
+            Err(r) => return r,
         };
         let ms = started.elapsed().as_secs_f64() * 1000.0;
-        evaluate(ctx, &body, ms)
+        evaluate(ctx, &cluster, ha.as_ref().ok(), ms)
     }
+}
+
+/// GETs an API path and returns the parsed JSON body, or the failed check result.
+async fn get(client: &reqwest::Client, auth: &Auth, base: &str, path: &str) -> Result<Value, CheckResult> {
+    let resp = client
+        .get(format!("{base}{path}"))
+        .header(auth.0, &auth.1)
+        .send()
+        .await
+        .map_err(|e| CheckResult::critical(format!("{base}: {}", error_chain(&e))))?;
+    let code = resp.status();
+    if code.as_u16() == 401 {
+        return Err(CheckResult::critical(format!("{base}: authentication failed (HTTP 401)")));
+    }
+    if code.as_u16() == 403 {
+        return Err(CheckResult::critical(format!("{base}: permission denied - the user/token needs Sys.Audit on /")));
+    }
+    if !code.is_success() {
+        return Err(CheckResult::critical(format!("{base}{path}: HTTP {code}")));
+    }
+    let body = resp.bytes().await.map_err(|e| CheckResult::unknown(format!("reading {path}: {e}")))?;
+    serde_json::from_slice(&body).map_err(|e| CheckResult::unknown(format!("invalid API response from {path}: {e}")))
 }
 
 fn error_chain(e: &dyn std::error::Error) -> String {
@@ -126,16 +141,20 @@ fn error_chain(e: &dyn std::error::Error) -> String {
     msg
 }
 
-/// Evaluates a /cluster/status response.
-fn evaluate(ctx: &CheckContext<'_>, body: &Value, ms: f64) -> CheckResult {
+/// Proxmox returns flags either as 0/1 or as booleans.
+fn flag(v: &Value) -> bool {
+    v.as_i64() == Some(1) || v.as_bool() == Some(true) || v.as_str() == Some("1")
+}
+
+/// Evaluates the /cluster/status and /cluster/ha/status/current responses.
+fn evaluate(ctx: &CheckContext<'_>, body: &Value, ha: Option<&Value>, ms: f64) -> CheckResult {
     let entries = body["data"].as_array().cloned().unwrap_or_default();
     let cluster = entries.iter().find(|e| e["type"] == "cluster");
     let nodes: Vec<&Value> = entries.iter().filter(|e| e["type"] == "node").collect();
     if nodes.is_empty() {
         return CheckResult::unknown("API returned no node information");
     }
-    let online = |n: &&Value| n["online"].as_i64() == Some(1) || n["online"].as_bool() == Some(true);
-    let offline: Vec<String> = nodes.iter().filter(|n| !online(n)).map(|n| n["name"].as_str().unwrap_or("?").to_string()).collect();
+    let offline: Vec<String> = nodes.iter().filter(|n| !flag(&n["online"])).map(|n| n["name"].as_str().unwrap_or("?").to_string()).collect();
     let online_count = nodes.len() - offline.len();
 
     let mut status = Status::from_thresholds(ms, ctx.threshold("warn_ms"), ctx.threshold("crit_ms"));
@@ -143,8 +162,7 @@ fn evaluate(ctx: &CheckContext<'_>, body: &Value, ms: f64) -> CheckResult {
     match cluster {
         Some(c) => {
             let name = c["name"].as_str().unwrap_or("?");
-            let quorate = c["quorate"].as_i64() == Some(1) || c["quorate"].as_bool() == Some(true);
-            if quorate {
+            if flag(&c["quorate"]) {
                 parts.push(format!("cluster '{name}' is quorate"));
             } else {
                 status = Status::Critical;
@@ -163,10 +181,45 @@ fn evaluate(ctx: &CheckContext<'_>, body: &Value, ms: f64) -> CheckResult {
         status = Status::Critical;
         parts.push(format!("expected {expected} nodes, cluster has {}", nodes.len()));
     }
+
+    // Maintenance mode of the checked node, from the HA local resource manager.
+    let configured = ctx.str("node");
+    let node = if configured.is_empty() {
+        nodes.iter().find(|n| flag(&n["local"])).and_then(|n| n["name"].as_str()).map(str::to_string)
+    } else {
+        Some(configured)
+    };
+    let mut maintenance = 0.0;
+    match (&node, ha) {
+        (None, _) => {
+            status = status.max(Status::Unknown);
+            parts.push("cannot determine the local node name".into());
+        }
+        (Some(node), _) if !nodes.iter().any(|n| n["name"] == node.as_str()) => {
+            status = status.max(Status::Unknown);
+            parts.push(format!("node '{node}' is not part of the cluster"));
+        }
+        (Some(node), None) => {
+            status = status.max(Status::Unknown);
+            parts.push(format!("node '{node}': HA status unavailable"));
+        }
+        (Some(node), Some(ha)) => {
+            let lrm = ha["data"].as_array().and_then(|a| a.iter().find(|e| e["type"] == "lrm" && e["node"] == node.as_str()));
+            match lrm {
+                Some(l) if flag(&l["maintenance-requested"]) => {
+                    maintenance = 1.0;
+                    status = status.max(Status::Warning);
+                    parts.push(format!("node '{node}' is in MAINTENANCE mode"));
+                }
+                _ => parts.push(format!("node '{node}' not in maintenance")),
+            }
+        }
+    }
     parts.push(format!("{ms:.0} ms"));
     CheckResult::new(status, parts.join(", "))
         .with_metric("nodes_online", online_count as f64, "")
         .with_metric("nodes_total", nodes.len() as f64, "")
+        .with_metric("maintenance", maintenance, "")
         .with_metric("response", ms, "ms")
 }
 
@@ -175,52 +228,70 @@ mod tests {
     use super::*;
     use serde_json::{json, Map};
 
-    fn run(body: Value, params: Value) -> CheckResult {
+    fn cluster(quorate: i64, b_online: i64) -> Value {
+        json!({"data": [
+            {"type": "cluster", "name": "c1", "quorate": quorate, "nodes": 2},
+            {"type": "node", "name": "a", "online": 1, "local": 1},
+            {"type": "node", "name": "b", "online": b_online, "local": 0}]})
+    }
+
+    fn ha(a_maint: i64, b_maint: i64) -> Value {
+        json!({"data": [
+            {"type": "quorum", "id": "quorum", "quorate": 1},
+            {"type": "lrm", "id": "lrm:a", "node": "a", "maintenance-requested": a_maint},
+            {"type": "lrm", "id": "lrm:b", "node": "b", "maintenance-requested": b_maint}]})
+    }
+
+    fn run(body: Value, ha: Option<Value>, params: Value) -> CheckResult {
         let params: Map<String, Value> = params.as_object().cloned().unwrap_or_default();
         let ctx = CheckContext { host_name: "pve", address: "pve", params: &params, timeout: std::time::Duration::from_secs(5) };
-        evaluate(&ctx, &body, 10.0)
+        evaluate(&ctx, &body, ha.as_ref(), 10.0)
     }
 
     #[test]
     fn quorate_cluster() {
-        let r = run(
-            json!({"data": [
-                {"type": "cluster", "name": "c1", "quorate": 1, "nodes": 2},
-                {"type": "node", "name": "a", "online": 1},
-                {"type": "node", "name": "b", "online": 1}]}),
-            json!({}),
-        );
+        let r = run(cluster(1, 1), Some(ha(0, 1)), json!({}));
+        assert_eq!(r.status, Status::Ok, "{}", r.message);
+        assert!(r.message.contains("node 'a' not in maintenance"));
+    }
+
+    #[test]
+    fn local_node_in_maintenance() {
+        let r = run(cluster(1, 1), Some(ha(1, 0)), json!({}));
+        assert_eq!(r.status, Status::Warning);
+        assert!(r.message.contains("node 'a' is in MAINTENANCE"));
+    }
+
+    #[test]
+    fn configured_node_in_maintenance() {
+        let r = run(cluster(1, 1), Some(ha(0, 1)), json!({"node": "b"}));
+        assert_eq!(r.status, Status::Warning);
+        let r = run(cluster(1, 1), Some(ha(0, 1)), json!({"node": "x"}));
+        assert_eq!(r.status, Status::Unknown);
+    }
+
+    #[test]
+    fn no_ha_configured() {
+        let r = run(cluster(1, 1), Some(json!({"data": [{"type": "quorum", "quorate": 1}]})), json!({}));
         assert_eq!(r.status, Status::Ok);
     }
 
     #[test]
     fn lost_quorum_and_offline_node() {
-        let r = run(
-            json!({"data": [
-                {"type": "cluster", "name": "c1", "quorate": 0},
-                {"type": "node", "name": "a", "online": 1},
-                {"type": "node", "name": "b", "online": 0}]}),
-            json!({"offline_state": "warning"}),
-        );
+        let r = run(cluster(0, 0), Some(ha(0, 0)), json!({"offline_state": "warning"}));
         assert_eq!(r.status, Status::Critical);
         assert!(r.message.contains("NO QUORUM") && r.message.contains("offline: b"));
     }
 
     #[test]
     fn offline_warning_only() {
-        let r = run(
-            json!({"data": [
-                {"type": "cluster", "name": "c1", "quorate": 1},
-                {"type": "node", "name": "a", "online": 1},
-                {"type": "node", "name": "b", "online": 0}]}),
-            json!({"offline_state": "warning"}),
-        );
+        let r = run(cluster(1, 0), Some(ha(0, 0)), json!({"offline_state": "warning"}));
         assert_eq!(r.status, Status::Warning);
     }
 
     #[test]
     fn expected_nodes() {
-        let r = run(json!({"data": [{"type": "node", "name": "a", "online": 1}]}), json!({"expected_nodes": 3}));
+        let r = run(json!({"data": [{"type": "node", "name": "a", "online": 1, "local": 1}]}), Some(ha(0, 0)), json!({"expected_nodes": 3}));
         assert_eq!(r.status, Status::Critical);
     }
 }

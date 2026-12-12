@@ -28,7 +28,7 @@ server: the check scheduler, the REST API and the embedded web interface.
   | `postgresql`      | Startup handshake without credentials, or login, version and optional query |
   | `ssh`             | Banner check; *invert* mode is OK when SSH is **not** reachable  |
   | `dns_zone`        | SOA queried at every NS: authoritative answers and identical serials |
-  | `proxmox`         | API (token or user/password): cluster quorum and all nodes online |
+  | `proxmox_ve`      | API (token or user/password): cluster quorum, all nodes online, node not in HA maintenance mode |
 
   Secret parameters (passwords, API token secrets) are never returned by the API;
   they are shown masked and kept when a service is edited without changing them.
