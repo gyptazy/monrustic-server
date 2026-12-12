@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::{ApiError, ApiResult};
 use crate::{
-    alerting::AlertSettings,
+    alerting::{AlertSettings, SECRET_MASK},
     auth::{random_token, CurrentUser, Role},
     AppState,
 };
@@ -35,6 +35,13 @@ fn prepare(state: &AppState, input: Value) -> ApiResult<AlertSettings> {
         }
         w.name = w.name.trim().to_string();
         w.url = w.url.trim().to_string();
+        // A masked URL that could not be restored (unknown webhook id) would replace the real one.
+        if w.url.contains(SECRET_MASK) {
+            return Err(ApiError::BadRequest(format!("enter the complete URL of webhook '{}'", w.name)));
+        }
+    }
+    if s.email.smtp_password == SECRET_MASK {
+        return Err(ApiError::BadRequest("enter the SMTP password".into()));
     }
     s.email.from = s.email.from.trim().to_string();
     s.email.recipients = s.email.recipients.iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect();

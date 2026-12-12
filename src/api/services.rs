@@ -235,10 +235,8 @@ pub async fn check_now(State(state): State<AppState>, user: CurrentUser, Path(id
             |r| r.get::<_, String>(0),
         )?
     };
-    if monitoring == "active" {
-        return Err(ApiError::BadRequest(
-            "this host uses active monitoring; its checks are executed by the agent".into(),
-        ));
+    if monitoring == "active" || job.check_type == crate::agents::AGENT_CHECK {
+        return Err(ApiError::BadRequest("this service's results are reported by the Monrustic agent".into()));
     }
     let (result, duration) = scheduler::run_job(&state, &job).await?;
     Ok(Json(json!({

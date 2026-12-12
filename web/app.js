@@ -870,7 +870,7 @@ function servicesTable(services, showHost) {
         <td class="nowrap muted hide-sm">${dur(s.interval_s)}</td>
         <td><div class="row-actions">
           ${canEdit() && isProblem(s.status) && !s.ack ? iconBtn('service-ack', 'ack', 'Acknowledge', `data-id="${s.id}" data-name="${esc(s.host_name)} / ${esc(s.name)}"`) : ''}
-          ${canEdit() && passive && s.enabled ? iconBtn('service-run', 'refresh', 'Run check now', `data-id="${s.id}"`) : ''}
+          ${canEdit() && passive && s.enabled && s.check_type !== 'agent' ? iconBtn('service-run', 'refresh', 'Run check now', `data-id="${s.id}"`) : ''}
           ${canEdit() ? iconBtn('service-edit', 'edit', 'Edit', `data-id="${s.id}"`) + iconBtn('service-delete', 'trash', 'Delete', `data-id="${s.id}" data-name="${esc(s.name)}"`, 'btn-danger') : ''}
         </div></td></tr>`;
     }).join('')}
@@ -2081,7 +2081,7 @@ async function viewService([id]) {
       <div class="actions">
         ${canEdit() && isProblem(s.status) && !s.ack ? btn('service-ack', 'Acknowledge', 'ack', '', `data-id="${s.id}" data-name="${esc(s.host_name)} / ${esc(s.name)}"`) : ''}
         ${canEdit() ? btn('downtime-add', 'Downtime', 'clock', '', `data-service="${s.id}" data-name="${esc(s.host_name)} / ${esc(s.name)}"`) : ''}
-        ${canEdit() && passive && s.enabled ? btn('service-run', 'Run now', 'refresh', 'btn-primary', `data-id="${s.id}"`) : ''}
+        ${canEdit() && passive && s.enabled && s.check_type !== 'agent' ? btn('service-run', 'Run now', 'refresh', 'btn-primary', `data-id="${s.id}"`) : ''}
         ${canEdit() ? btn('service-edit', 'Edit', 'edit', '', `data-id="${s.id}"`) + btn('service-delete', 'Delete', 'trash', 'btn-danger', `data-id="${s.id}" data-name="${esc(s.name)}"`) : ''}
       </div>
     </div>

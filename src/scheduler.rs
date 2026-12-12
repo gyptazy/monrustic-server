@@ -49,7 +49,7 @@ fn claim_due(db: &Db) -> Result<Vec<Job>> {
     let conn = db.conn();
     let mut stmt = conn.prepare(&format!(
         "{JOB_SELECT} WHERE s.enabled = 1 AND h.enabled = 1 AND h.monitoring = 'passive'
-           AND (s.next_check IS NULL OR s.next_check <= ?1)
+           AND s.check_type <> 'agent' AND (s.next_check IS NULL OR s.next_check <= ?1)
          ORDER BY s.next_check LIMIT 500"
     ))?;
     let jobs: Vec<Job> = stmt.query_map(params![ts], job_from_row)?.collect::<rusqlite::Result<_>>()?;
