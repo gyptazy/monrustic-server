@@ -9,6 +9,20 @@ const STATES = ['OK', 'WARNING', 'CRITICAL', 'UNKNOWN', 'PENDING'];
 const SEVERITY = { CRITICAL: 4, UNKNOWN: 3, WARNING: 2, PENDING: 1, OK: 0 };
 const REFRESH_MS = 15000;
 
+/* Theme: 'light', 'dark' or 'system' (follows the operating system), remembered per browser. */
+const THEME_KEY = 'monrustic-theme';
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+function themeChoice() {
+  try { return localStorage.getItem(THEME_KEY) || 'system'; } catch (_) { return 'system'; }
+}
+function applyTheme() {
+  const choice = themeChoice();
+  const dark = choice === 'dark' || (choice === 'system' && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+applyTheme();
+darkQuery.addEventListener('change', applyTheme);
+
 const state = {
   me: null,
   plugins: [],
@@ -265,7 +279,7 @@ function renderShell() {
           <button class="btn btn-ghost btn-icon menu-btn" data-act="toggle-menu">${ICON.menu}</button>
           <div class="crumbs" id="crumbs"></div>
           <div class="grow"></div>
-          <div class="refresh-ind hide-sm" title="Views refresh automatically"><span class="pulse"></span>Live</div>
+          <div class="refresh-ind hide-sm" title="Views refresh automatically"><span class="pulse"></span>Auto-refresh</div>
           <div class="user-chip" data-act="user-menu">${avatar(me)}<span class="hide-sm">${esc(me.display_name || me.username)}</span></div>
         </header>
         <div class="content">
@@ -461,9 +475,16 @@ const ACTIONS = {
     d.className = 'dropdown';
     d.innerHTML = `
       <div class="meta">Signed in as <b>${esc(state.me.username)}</b><br>Role: ${esc(state.me.role)}</div>
+      <div class="theme-row">Theme<div class="segmented">${[['light', 'Light'], ['dark', 'Dark'], ['system', 'System']]
+        .map(([v, l]) => `<button type="button" data-act="theme" data-theme="${v}" class="${themeChoice() === v ? 'active' : ''}">${l}</button>`).join('')}</div></div>
       <a href="#/account">My account &amp; API keys</a>
       <button data-act="logout">Sign out</button>`;
     el.appendChild(d);
+  },
+  theme: (el) => {
+    try { localStorage.setItem(THEME_KEY, el.dataset.theme); } catch (_) { /* private mode */ }
+    applyTheme();
+    $$('.segmented button', el.parentElement.parentElement).forEach((b) => b.classList.toggle('active', b === el));
   },
   logout: async () => {
     try { await api('POST', '/api/logout'); } catch (_) { /* ignore */ }
@@ -721,7 +742,7 @@ async function viewDashboard() {
     <div class="grid grid-tiles">
       ${tile('Hosts', s.hosts.total, 'accent', '#/hosts')}
       ${tile('Services', s.services.total, 'accent', '#/services')}
-      ${STATES.map((st) => tile(st, s.services.counts[st] || 0, st.toLowerCase(), `#/services?status=${st}`)).join('')}
+      ${STATES.map((st) => tile(st === 'OK' ? 'OK' : st[0] + st.slice(1).toLowerCase(), s.services.counts[st] || 0, st.toLowerCase(), `#/services?status=${st}`)).join('')}
     </div>
     <div class="grid grid-dash section-gap">
       <div class="card">
@@ -1091,7 +1112,13 @@ async function viewMap(_p, _q, refresh) {
   if (!hosts.length) return;
   mapFitText();
   mapInteractions();
-  if (state.map.k) mapApply(); else mapFit();
+  if (state.map.k) {
+    mapApply();
+  } else {
+    // Open one zoom step further out than "fit", so more hosts fit at their usual size.
+    mapFit();
+    mapZoom(0.8);
+  }
 }
 
 function mapApply() {
@@ -2022,7 +2049,7 @@ function lineChart(container, points, unit) {
   }
   container.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-      <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a1a" stop-opacity="0.35"/><stop offset="1" stop-color="#ff7a1a" stop-opacity="0"/></linearGradient></defs>
+      <defs><linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1"><stop class="grad-stop" offset="0" stop-opacity="0.22"/><stop class="grad-stop" offset="1" stop-opacity="0"/></linearGradient></defs>
       ${grid}<path class="area" d="${area}"/><path class="line" d="${line}"/>
       <line class="cursor hidden" y1="${pad.t}" y2="${H - pad.b}"/><circle class="cursor-dot hidden" r="4"/>
     </svg><div class="chart-tip hidden"></div>`;
