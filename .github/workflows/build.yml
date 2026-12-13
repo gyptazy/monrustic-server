@@ -1,4 +1,4 @@
-# Tests, builds binaries and packages (.deb, .rpm, .tar.gz) and, for tags like v0.2.0,
+# Tests, builds binaries and packages (.deb, .rpm, .tar.gz) and, for tags,
 # publishes them on the GitHub release of that tag (created when missing).
 name: Build
 

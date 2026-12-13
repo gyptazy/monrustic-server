@@ -52,8 +52,8 @@ and aarch64 and a tarball with the binary. The binaries need glibc 2.28 or newer
 Ubuntu 20.04+, RHEL / Rocky / AlmaLinux 8+.
 
 ```sh
-apt install ./monrustic-server_0.2.0-1_amd64.deb       # Debian, Ubuntu: installs and starts the server
-dnf install ./monrustic-server-0.2.0-1.x86_64.rpm      # RHEL, Rocky, AlmaLinux, Fedora
+apt install ./monrustic-server_0.3.0-1_amd64.deb       # Debian, Ubuntu: installs and starts the server
+dnf install ./monrustic-server-0.3.0-1.x86_64.rpm      # RHEL, Rocky, AlmaLinux, Fedora
 systemctl enable --now monrustic-server                # RPM: start it
 ```
 
@@ -82,14 +82,14 @@ The web interface (`web/`) is embedded into the binary at compile time. Packages
 
 ### Releases
 
-The GitHub workflow tests and builds every push and pull request. Pushing a tag like `v0.2.0`
+The GitHub workflow tests and builds every push and pull request. Pushing a tag like `v0.3.0`
 builds that version (the version in `Cargo.toml` is set from the tag), installs and starts the
 packages on Debian 12/13, Ubuntu 22.04/24.04, Rocky Linux 8/9 and AlmaLinux 10, and uploads the
 packages, tarballs and `SHA256SUMS` to the GitHub release of the tag (created if it does not exist
 yet):
 
 ```sh
-git tag v0.2.0 && git push origin v0.2.0
+git tag v0.3.0 && git push origin v0.3.0
 ```
 
 ## Installation without packages
