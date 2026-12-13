@@ -13,7 +13,12 @@ use crate::AppState;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const APP_CSS: &str = include_str!("../web/app.css");
+/// The logo in the accent blue of the dark theme (also the favicon) and of the light theme.
 const LOGO_SVG: &str = include_str!("../web/logo.svg");
+const LOGO_LIGHT_SVG: &str = include_str!("../web/logo-light.svg");
+/// The tab icon for browsers without SVG favicons, and their default /favicon.ico request.
+const FAVICON_ICO: &[u8] = include_bytes!("../web/favicon.ico");
+const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../web/apple-touch-icon.png");
 
 /// Operating system logos (64x64 transparent PNGs), keyed by OS type id.
 pub const OS_ICONS: &[(&str, &[u8])] = &[
@@ -55,7 +60,7 @@ pub const OS_ICONS: &[(&str, &[u8])] = &[
     ("zimaos", include_bytes!("../web/os/zimaos.png")),
 ];
 
-fn asset(content_type: &'static str, body: &'static str) -> Response {
+fn asset(content_type: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-cache")], body).into_response()
 }
 
@@ -65,6 +70,11 @@ pub fn router() -> Router<AppState> {
         .route("/assets/app.js", get(|| async { asset("text/javascript; charset=utf-8", APP_JS) }))
         .route("/assets/app.css", get(|| async { asset("text/css; charset=utf-8", APP_CSS) }))
         .route("/assets/logo.svg", get(|| async { asset("image/svg+xml", LOGO_SVG) }))
+        .route("/assets/logo-light.svg", get(|| async { asset("image/svg+xml", LOGO_LIGHT_SVG) }))
+        // The tab icon under its own URL: browsers cache favicons apart from other images.
+        .route("/assets/favicon.svg", get(|| async { asset("image/svg+xml", LOGO_SVG) }))
+        .route("/favicon.ico", get(|| async { asset("image/x-icon", FAVICON_ICO) }))
+        .route("/assets/apple-touch-icon.png", get(|| async { asset("image/png", APPLE_TOUCH_ICON) }))
         .route("/assets/os/{file}", get(os_icon))
 }
 

@@ -152,6 +152,12 @@ const dot = (st) => `<span class="dot st-${esc(st)}" title="${esc(st)}"></span>`
 const modeTag = (m) => `<span class="tag mode-${esc(m)}">${m === 'active' ? 'Active' : 'Passive'}</span>`;
 const osType = (id) => state.osTypes.find((o) => o.id === id);
 
+/** The Monrustic logo in the accent blue of both themes; the stylesheet shows the one of the active theme. */
+const logo = (size) => {
+  const dims = size ? ` width="${size}" height="${size}"` : '';
+  return `<img class="logo logo-light" src="/assets/logo-light.svg" alt=""${dims}><img class="logo logo-dark" src="/assets/logo.svg" alt=""${dims}>`;
+};
+
 /** OS logo, or a small badge rendered as an SVG data URI when no logo exists (the CSP forbids inline styles). */
 function osIcon(id, size = 20, placeholder = false) {
   const o = osType(id);
@@ -215,7 +221,7 @@ async function renderLogin() {
   $('#app').innerHTML = `
     <div class="login-wrap">
       <form class="login-card" id="login-form" autocomplete="on">
-        <div class="brand"><img src="/assets/logo.svg" alt=""><div class="brand-name">Mon<span>rustic</span></div></div>
+        <div class="brand">${logo()}<div class="brand-name">Mon<span>rustic</span></div></div>
         <div class="tagline">Infrastructure monitoring</div>
         <div id="login-error">${redirectError ? `<div class="form-error">${esc(redirectError)}</div>` : ''}</div>
         <div class="field"><label for="lu">Username</label><input class="input" id="lu" name="username" autocomplete="username" required autofocus></div>
@@ -266,7 +272,7 @@ function renderShell() {
   $('#app').innerHTML = `
     <div class="layout">
       <aside class="sidebar" id="sidebar">
-        <a class="brand" href="#/dashboard"><img src="/assets/logo.svg" alt=""><div class="brand-name">Mon<span>rustic</span></div></a>
+        <a class="brand" href="#/dashboard">${logo()}<div class="brand-name">Mon<span>rustic</span></div></a>
         <nav class="nav">
           ${NAV.filter((n) => !n.admin || isAdmin()).map((n) => n.section
             ? `<div class="nav-section">${n.section}</div>`
@@ -1752,7 +1758,7 @@ async function viewUpdates(_p, _q, refresh) {
       <div class="card">
         <div class="card-head"><h2>About &amp; Authors</h2></div>
         <div class="card-body">
-          <div class="about-head"><img src="/assets/logo.svg" alt="" width="44" height="44">
+          <div class="about-head">${logo(44)}
             <div><div class="about-name">Mon<span>rustic</span> <span class="tag mono">v${esc(about.version)}</span></div><div class="muted">${esc(about.description)}</div></div></div>
           <dl class="kv section-gap">
             <dt>Author</dt><dd>${esc(about.author.name)} (${esc(about.author.handle)})<br><a href="mailto:${esc(about.author.email)}">${esc(about.author.email)}</a></dd>
