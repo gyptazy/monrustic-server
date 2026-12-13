@@ -14,6 +14,23 @@
 
 Monrustic Server is a lightweight (less than 10 MB), self-hosted monitoring server written in Rust that keeps track of your hosts and services from one central place. Small Monrustic agents on Linux, FreeBSD and Windows systems report CPU, memory, swap, disk, load, uptime and pending package updates, plus the results of your own plugin scripts. Agents connect to the server over a connection that is authenticated and encrypted with the Noise protocol, so nothing travels in plain text. A built-in web interface with light and dark themes lets you add agents, review the state of all your systems at a glance and see when a new release is out. You can find more at https://monrustic.net.
 
+## TOC
+- [Features](#features)
+- [Quick Start (on Debian)](#quick-start-on-debian)
+- [Installation](#installation)
+  - [Debian Repository](#debian-repository)
+  - [Debian Package](#debian-package)
+  - [RedHat Package](#redhat-package)
+  - [Manual Installation](#manual-installation)
+  - [From Source](#from-source)
+  - [Package Contents](#package-contents)
+- [Ports & Firewalling](#ports--firewalling)
+- [REST API](#rest-api)
+- [Documentation](#documentation)
+- [License](#license)
+- [Community & Support](#community--support)
+- [Author](#author)
+
 ## Features
 * **Lightweight**: a single Rust binary of less than 10 MB, with the web interface built in and SQLite as its database
 * **Network checks** without any agent:
