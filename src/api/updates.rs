@@ -24,7 +24,7 @@ pub async fn about(_user: CurrentUser) -> Json<Value> {
         "license": "AGPL-3.0",
         "license_name": "GNU Affero General Public License v3.0",
         "license_url": "https://www.gnu.org/licenses/agpl-3.0.html",
-        "website": "https://monrustic.com",
+        "website": "https://monrustic.net",
         "source": format!("https://github.com/{REPOSITORY}"),
         "releases": format!("https://github.com/{REPOSITORY}/releases"),
         "author": {
