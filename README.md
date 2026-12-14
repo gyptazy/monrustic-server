@@ -1,6 +1,6 @@
 # Monrustic - Because easy monitoring is fantastic!
 ## Monrustic Server & Webfrontend
-<img align="left" src="https://monrustic.net/monrustic.png"/>
+<img align="left" src="https://i.ibb.co/Vcn48x8Q/monrustic.png"/>
 
 <br clear="left">
 
