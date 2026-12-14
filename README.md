@@ -149,7 +149,7 @@ Incoming connections to the Monrustic server:
 | 8080 | TCP (HTTP) | Inbound | Browsers, REST API clients | Web interface and REST API |
 | 7071 | TCP (Noise protocol) | Inbound | Monrustic agents | Agent results, authenticated and encrypted |
 
-Both ports listen on IPv4 and IPv6. You can change them with `server.listen` and `agents.listen` in `/etc/monrustic/monrustic.yaml` or under Settings in the web interface. The web interface itself serves plain HTTP. For HTTPS, put it behind a reverse proxy and set `secure_cookies: true`. Monrustic agents only connect out to the server; they don't open any listening port of their own.
+Both ports listen on IPv4 and IPv6. You can change the web port with `server.listen` in `/etc/monrustic/monrustic.yaml` or under Settings in the web interface, and the agent port with `agents.listen` in the configuration file (restart required). The web interface itself serves plain HTTP. For HTTPS, put it behind a reverse proxy and set `secure_cookies: true`. Monrustic agents only connect out to the server; they don't open any listening port of their own.
 
 Outgoing connections from the Monrustic server (only the ones you use):
 
@@ -200,7 +200,7 @@ password, the profile or API keys.
 | `/api/health` | unauthenticated health check |
 
 ## Documentation
-WIP
+More information and details can be found in the official Monrustic docs at: [monrustic.net/docs](https://monrustic.net/docs).
 
 ## License
 AGPL-3.0, see [LICENSE](LICENSE).
