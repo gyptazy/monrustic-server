@@ -64,6 +64,7 @@ The Monrustic server can be installed in less than 5 minutes on an already runni
 ```
 wget https://github.com/gyptazy/monrustic-server/releases/download/v0.3.0/monrustic-server_0.3.0-1_amd64.deb
 apt-get -y install ./monrustic-server_0.3.0-1_amd64.deb
+journalctl -u monrustic-server | grep "default admin"
 ```
 
 The Monrustic server instance automatically gets enabled and started by the related systemd unit. Operators can simply login to the interface after installing the package.
@@ -74,7 +75,9 @@ The Monrustic server instance automatically gets enabled and started by the rela
 ```
 URL       http://<IP>:8080
 Username: admin
-Password: printed to the server log on first start — run: journalctl -u monrustic-server | grep "default admin"
+Password: <printed to the server log on first start>
+
+Run: journalctl -u monrustic-server | grep "default admin"
 ```
 
 ## Installation
