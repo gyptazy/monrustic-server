@@ -278,7 +278,7 @@ function renderShell() {
             ? `<div class="nav-section">${n.section}</div>`
             : `<a href="${n.href}" data-nav="${n.href}">${ICON[n.icon]}<span>${n.label}</span>${n.problems ? '<span class="count hidden" id="nav-problems"></span>' : ''}</a>`).join('')}
         </nav>
-        <div class="sidebar-foot">Monrustic v${esc(me.version)}</div>
+        <div class="sidebar-foot"><a href="https://monrustic.net" target="_blank" rel="noopener noreferrer">Monrustic</a> v${esc(me.version)}</div>
       </aside>
       <div class="main">
         <header class="topbar">
