@@ -18,7 +18,6 @@ use crate::{
 pub const SESSION_COOKIE: &str = "monrustic_session";
 pub const API_KEY_PREFIX: &str = "mrk_";
 pub const DEFAULT_ADMIN_USER: &str = "admin";
-pub const DEFAULT_ADMIN_PASSWORD: &str = "password";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -85,14 +84,15 @@ pub fn ensure_default_admin(db: &Db) -> Result<()> {
     let conn = db.conn();
     let count: i64 = conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))?;
     if count == 0 {
-        let hash = hash_password(DEFAULT_ADMIN_PASSWORD)?;
+        let password = random_token(16);
+        let hash = hash_password(&password)?;
         conn.execute(
             "INSERT INTO users (username, display_name, password_hash, role, created_at) VALUES (?1, 'Administrator', ?2, 'admin', ?3)",
             params![DEFAULT_ADMIN_USER, hash, now()],
         )?;
         tracing::warn!(
-            "created default admin user '{}' with the default password - change it after the first login",
-            DEFAULT_ADMIN_USER
+            "created default admin user '{}' with password '{}' - change it after the first login",
+            DEFAULT_ADMIN_USER, password
         );
     }
     Ok(())
