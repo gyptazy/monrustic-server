@@ -101,7 +101,7 @@ pub fn api_params(product: Product) -> Vec<ParamSpec> {
         ParamSpec::password("token_secret", "API token secret", ""),
         ParamSpec::string("username", "Username", "", &format!("Alternative to an API token, {user_example}.")),
         ParamSpec::password("password", "Password", ""),
-        ParamSpec::boolean("verify_tls", "Verify TLS certificate", false, "Proxmox uses self-signed certificates by default."),
+        ParamSpec::boolean("verify_tls", "Verify TLS certificate", true, "Disable only if Proxmox uses a self-signed certificate not trusted by the system."),
     ]
 }
 

@@ -63,7 +63,7 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
 
 pub fn random_token(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
-    rand::thread_rng().fill_bytes(&mut buf);
+    rand::rng().fill_bytes(&mut buf);
     buf.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -91,7 +91,8 @@ pub fn ensure_default_admin(db: &Db) -> Result<()> {
             params![DEFAULT_ADMIN_USER, hash, now()],
         )?;
         tracing::warn!(
-            "created default user '{DEFAULT_ADMIN_USER}' with password '{DEFAULT_ADMIN_PASSWORD}' - change it after the first login"
+            "created default admin user '{}' with the default password - change it after the first login",
+            DEFAULT_ADMIN_USER
         );
     }
     Ok(())

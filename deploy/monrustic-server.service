@@ -1,3 +1,7 @@
+# Manual / tarball installation service file.
+# The binary is expected at /opt/monrustic/bin/monrustic-server.
+# For package (Debian/RPM) installations use packaging/monrustic-server.service instead,
+# which places the binary at /usr/bin/monrustic-server.
 [Unit]
 Description=Monrustic monitoring server
 After=network-online.target
@@ -7,7 +11,7 @@ Wants=network-online.target
 Type=simple
 User=monrustic
 Group=monrustic
-ExecStart=/opt/monrustic/bin/monrustic-server --config /opt/monrustic/etc/monrustic.yaml
+ExecStart=/opt/monrustic/bin/monrustic-server --config /etc/monrustic/monrustic.yaml
 Restart=on-failure
 RestartSec=5
 # Raw sockets for ICMP checks, binding ports below 1024 if configured.
@@ -18,7 +22,7 @@ CapabilityBoundingSet=CAP_NET_RAW CAP_NET_BIND_SERVICE
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/opt/monrustic/data -/var/spool/postfix/maildrop -/var/spool/nullmailer
+ReadWritePaths=/var/lib/monrustic-server -/var/spool/postfix/maildrop -/var/spool/nullmailer
 
 [Install]
 WantedBy=multi-user.target

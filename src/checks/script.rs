@@ -61,7 +61,7 @@ pub fn load_dir(dir: &Path) -> Vec<ScriptPlugin> {
         }
         let parsed = std::fs::read_to_string(&path)
             .map_err(|e| e.to_string())
-            .and_then(|s| serde_yaml::from_str::<ScriptPlugin>(&s).map_err(|e| e.to_string()));
+            .and_then(|s| serde_yml::from_str::<ScriptPlugin>(&s).map_err(|e| e.to_string()));
         match parsed {
             Ok(mut p) => {
                 let valid_id = !p.id.is_empty()

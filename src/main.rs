@@ -28,7 +28,7 @@ use crate::{
 #[command(name = "monrustic-server", version, about = "Monrustic monitoring server")]
 struct Cli {
     /// Path to the YAML configuration file.
-    #[arg(short, long, default_value = "/opt/monrustic/etc/monrustic.yaml")]
+    #[arg(short, long, default_value = "/etc/monrustic/monrustic.yaml")]
     config: PathBuf,
     /// Remove the settings saved in the web interface (listeners, port, ...) so the
     /// config file applies again, then exit. Use this when the interface is unreachable.

@@ -1,3 +1,7 @@
+# Package (Debian/RPM) installation service file.
+# The binary is installed at /usr/bin/monrustic-server by the package manager.
+# For manual / tarball installations use deploy/monrustic-server.service instead,
+# which expects the binary at /opt/monrustic/bin/monrustic-server.
 [Unit]
 Description=Monrustic monitoring server
 After=network-online.target

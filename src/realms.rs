@@ -248,7 +248,7 @@ impl Realm {
                 }
             }
             RealmKind::Oidc(c) => {
-                if !(c.issuer_url.starts_with("https://") || c.issuer_url.starts_with("http://")) {
+                if !c.issuer_url.starts_with("https://") {
                     return Err("the issuer URL must start with https://".into());
                 }
                 if c.client_id.trim().is_empty() {

@@ -93,13 +93,13 @@ apt-get install -y monrustic-server
 
 ### Debian Package
 ```sh
-wget https://github.com/gyptazy/monrustic-server/releases/download/v<VERSION>/monrustic-server-<VERSION>.x86_64.rpm
+wget https://github.com/gyptazy/monrustic-server/releases/download/v<VERSION>/monrustic-server_<VERSION>_amd64.deb
 apt-get -y install ./monrustic-server_<VERSION>_amd64.deb
 ```
 
 ### RedHat Package
 ```sh
-wget https://github.com/gyptazy/monrustic-server/releases/download/v<VERSION>/monrustic-server_<VERSION>_amd64.deb
+wget https://github.com/gyptazy/monrustic-server/releases/download/v<VERSION>/monrustic-server-<VERSION>.x86_64.rpm
 dnf install ./monrustic-server-<VERSION>.x86_64.rpm
 systemctl enable --now monrustic-server
 ```
@@ -111,13 +111,13 @@ When running Monrustic on a system that is not officially supported and packaged
 wget https://github.com/gyptazy/monrustic-server/releases/download/v<VERSION>/monrustic-server-<VERSION>-x86_64-linux.tar.gz
 tar xfvz monrustic-server-<VERSION>-x86_64-linux.tar.gz
 cd monrustic-server
-useradd --system --home-dir /opt/monrustic --no-create-home --shell /usr/sbin/nologin monrustic
-mkdir -p /opt/monrustic/{bin,etc,data,plugins}
+useradd --system --home-dir /var/lib/monrustic-server --no-create-home --shell /usr/sbin/nologin monrustic
+mkdir -p /opt/monrustic/bin /etc/monrustic/plugins /var/lib/monrustic-server
 install -m 0755 target/release/monrustic-server /opt/monrustic/bin/
-install -m 0640 -g monrustic config/monrustic.yaml /opt/monrustic/etc/
-install -m 0644 plugins/tcp_port.yaml /opt/monrustic/plugins/
-install -m 0755 plugins/check_tcp.sh /opt/monrustic/plugins/
-chown -R monrustic:monrustic /opt/monrustic/data
+install -m 0640 -g monrustic config/monrustic.yaml /etc/monrustic/monrustic.yaml
+install -m 0644 plugins/tcp_port.yaml /etc/monrustic/plugins/
+install -m 0755 plugins/check_tcp.sh /etc/monrustic/plugins/
+chown monrustic:monrustic /var/lib/monrustic-server
 install -m 0644 deploy/monrustic-server.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now monrustic-server
 ```

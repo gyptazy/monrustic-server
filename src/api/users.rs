@@ -16,8 +16,8 @@ use crate::{
 };
 
 pub fn validate_password(pw: &str) -> ApiResult<()> {
-    if pw.chars().count() < 8 {
-        return Err(ApiError::BadRequest("password must be at least 8 characters long".into()));
+    if pw.chars().count() < 12 {
+        return Err(ApiError::BadRequest("password must be at least 12 characters long".into()));
     }
     if pw.len() > 1024 {
         return Err(ApiError::BadRequest("password is too long".into()));

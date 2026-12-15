@@ -97,7 +97,7 @@ impl Default for ServerConfig {
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
-        Self { path: PathBuf::from("/opt/monrustic/data/monrustic.db") }
+        Self { path: PathBuf::from("/var/lib/monrustic-server/monrustic.db") }
     }
 }
 
@@ -109,7 +109,7 @@ impl Default for SchedulerConfig {
 
 impl Default for PluginConfig {
     fn default() -> Self {
-        Self { directory: PathBuf::from("/opt/monrustic/plugins") }
+        Self { directory: PathBuf::from("/etc/monrustic/plugins") }
     }
 }
 
@@ -127,7 +127,7 @@ impl Config {
         }
         let raw = std::fs::read_to_string(path)
             .with_context(|| format!("reading config file {}", path.display()))?;
-        let cfg: Config = serde_yaml::from_str(&raw)
+        let cfg: Config = serde_yml::from_str(&raw)
             .with_context(|| format!("parsing config file {}", path.display()))?;
         if cfg.server.listen.is_empty() {
             anyhow::bail!("server.listen must contain at least one address");
