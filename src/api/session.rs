@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 
 use super::{severity, ApiError, ApiResult};
 use crate::{
-    auth::{self, CurrentUser, DEFAULT_ADMIN_PASSWORD, SESSION_COOKIE},
+    auth::{self, CurrentUser, SESSION_COOKIE},
     realms::{self, Realm, RealmKind},
     AppState,
 };
@@ -32,12 +32,6 @@ pub(super) fn session_cookie(state: &AppState, value: &str, max_age: i64) -> Hea
         "{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
     ))
     .expect("valid cookie header")
-}
-
-fn uses_default_password(state: &AppState, user_id: i64) -> ApiResult<bool> {
-    let hash: String =
-        state.db.conn().query_row("SELECT password_hash FROM users WHERE id = ?1", params![user_id], |r| r.get(0))?;
-    Ok(auth::verify_password(DEFAULT_ADMIN_PASSWORD, &hash))
 }
 
 /// Creates a session for the user and returns the cookie header.
@@ -108,7 +102,6 @@ pub async fn logout(State(state): State<AppState>, user: CurrentUser) -> ApiResu
 }
 
 pub async fn me(State(state): State<AppState>, user: CurrentUser) -> ApiResult<Json<Value>> {
-    let default_pw = uses_default_password(&state, user.id)?;
     let (email, uploaded_at, realm): (String, Option<i64>, String) = state.db.conn().query_row(
         "SELECT u.email, a.updated_at, u.realm FROM users u LEFT JOIN user_avatars a ON a.user_id = u.id WHERE u.id = ?1",
         params![user.id],
@@ -126,7 +119,7 @@ pub async fn me(State(state): State<AppState>, user: CurrentUser) -> ApiResult<J
         "avatar_source": avatar_source,
         "gravatar_enabled": state.settings.get().gravatar_enabled,
         "role": user.role,
-        "default_password": default_pw,
+        "default_password": false,
         "version": env!("CARGO_PKG_VERSION"),
         "agents_enabled": state.settings.get().agents_enabled,
     })))

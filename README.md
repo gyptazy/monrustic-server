@@ -69,12 +69,12 @@ apt-get -y install ./monrustic-server_0.3.0-1_amd64.deb
 The Monrustic server instance automatically gets enabled and started by the related systemd unit. Operators can simply login to the interface after installing the package.
 
 > [!CAUTION]
-> Use Monrustic server behind a reverse-proxy for SSL/TLS encryption and change your password immediately after the first login! 
+> Use Monrustic server behind a reverse-proxy for SSL/TLS encryption and change your password immediately after the first login!
 
 ```
 URL       http://<IP>:8080
 Username: admin
-Password: password
+Password: printed to the server log on first start — run: journalctl -u monrustic-server | grep "default admin"
 ```
 
 ## Installation
