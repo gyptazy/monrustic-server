@@ -32,7 +32,7 @@ Monrustic Server is a lightweight (less than 10 MB), self-hosted monitoring serv
 - [Author](#author)
 
 ## Features
-* **Lightweight**: a single Rust binary of less than 10 MB, with the web interface built in and SQLite as its database
+* **Lightweight**: a single Rust binary of less than 20 MB, with the web interface built in and SQLite as its database
 * **Network checks** without any agent:
   * ICMPv4 and ICMPv6 (ping)
   * HTTP and HTTPS: status code, content and response time

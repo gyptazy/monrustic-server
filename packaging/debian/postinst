@@ -16,7 +16,9 @@ if [ "$1" = "configure" ]; then
             systemctl try-restart monrustic-server.service || true
         else
             systemctl enable --now monrustic-server.service || true
-            echo "Monrustic server started: http://<this host>:8080 (login admin / password, change it at once)."
+            echo "Monrustic server started. Open http://<this host>:8080 and sign in as admin."
+            echo "Retrieve the generated password with:"
+            echo "  journalctl -u monrustic-server | grep 'default admin'"
         fi
     fi
 fi

@@ -212,8 +212,7 @@ impl AlertSettings {
                 return Err(format!("webhook '{}': unknown type '{}'", w.name, w.kind));
             }
             let url = reqwest::Url::parse(&w.url).map_err(|_| format!("webhook '{}': invalid URL", w.name))?;
-            let insecure_ok = w.kind == "generic" && url.scheme() == "http";
-            if url.scheme() != "https" && !insecure_ok {
+            if url.scheme() != "https" {
                 return Err(format!("webhook '{}': the URL must use https://", w.name));
             }
         }

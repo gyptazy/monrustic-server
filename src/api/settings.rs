@@ -37,6 +37,12 @@ pub struct SettingsInput {
     history_retention_days: i64,
     #[serde(default)]
     gravatar_enabled: bool,
+    #[serde(default)]
+    login_max_attempts: u32,
+    #[serde(default)]
+    login_ban_minutes: u32,
+    #[serde(default)]
+    api_rate_limit_rpm: u32,
 }
 
 pub async fn update_settings(
@@ -62,6 +68,9 @@ pub async fn update_settings(
         agents_enabled: input.agents_enabled,
         history_retention_days: input.history_retention_days,
         gravatar_enabled: input.gravatar_enabled,
+        login_max_attempts: input.login_max_attempts,
+        login_ban_minutes: input.login_ban_minutes,
+        api_rate_limit_rpm: input.api_rate_limit_rpm,
     };
     new.validate().map_err(ApiError::BadRequest)?;
     let old = state.settings.get();
@@ -77,12 +86,15 @@ pub async fn update_settings(
     new.save(&state.db).map_err(ApiError::Internal)?;
     state.settings.set(new.clone());
     tracing::info!(
-        "user '{}' changed settings: listen {:?}, agents {}, history {} days, gravatar {}",
+        "user '{}' changed settings: listen {:?}, agents {}, history {} days, gravatar {}, login throttle {}/{} min, api rate limit {} rpm",
         user.username,
         new.socket_addrs(),
         if new.agents_enabled { "allowed" } else { "denied" },
         new.history_retention_days,
-        if new.gravatar_enabled { "on" } else { "off" }
+        if new.gravatar_enabled { "on" } else { "off" },
+        new.login_max_attempts,
+        new.login_ban_minutes,
+        new.api_rate_limit_rpm,
     );
     if new.gravatar_enabled != old.gravatar_enabled {
         super::avatars::clear_cache();

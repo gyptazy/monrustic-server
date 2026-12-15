@@ -6,6 +6,8 @@ mod checks;
 mod config;
 mod db;
 mod handling;
+mod login_throttle;
+mod rate_limiter;
 mod realms;
 mod scheduler;
 mod settings;
@@ -45,6 +47,8 @@ pub struct AppState {
     pub listeners: Arc<Listeners>,
     pub alerts: Arc<alerting::Alerter>,
     pub agents: Arc<agents::Hub>,
+    pub throttle: Arc<login_throttle::LoginThrottle>,
+    pub rate_limiter: Arc<rate_limiter::RateLimiter>,
 }
 
 #[tokio::main]
@@ -86,11 +90,17 @@ async fn main() -> Result<()> {
         listeners: Arc::new(Listeners::default()),
         alerts,
         agents: agent_hub,
+        throttle: Arc::new(login_throttle::LoginThrottle::new()),
+        rate_limiter: Arc::new(rate_limiter::RateLimiter::new()),
     };
     scheduler::spawn(state.clone());
     agents::start(state.clone());
 
-    let app = api::router().merge(web::router()).with_state(state.clone()).layer(axum::middleware::map_response(web::security_headers));
+    let api = api::router()
+        .layer(axum::middleware::from_fn_with_state(state.clone(), api::rate_limit_middleware));
+    let app = api.merge(web::router())
+        .with_state(state.clone())
+        .layer(axum::middleware::map_response(web::security_headers));
     state.listeners.set_app(app);
     if let Err(e) = state.listeners.start_all(&settings.socket_addrs()) {
         // Never lock the admin out: fall back to the listeners of the config file.

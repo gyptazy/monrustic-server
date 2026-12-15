@@ -10,8 +10,12 @@ mod settings;
 mod updates;
 pub(crate) mod users;
 
+use std::net::SocketAddr;
+
 use axum::{
+    extract::{ConnectInfo, Request, State},
     http::StatusCode,
+    middleware::Next,
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
@@ -27,6 +31,7 @@ pub enum ApiError {
     NotFound,
     BadRequest(String),
     Conflict(String),
+    TooManyRequests(String),
     Internal(anyhow::Error),
 }
 
@@ -40,6 +45,7 @@ impl IntoResponse for ApiError {
             ApiError::NotFound => (StatusCode::NOT_FOUND, "not found".to_string()),
             ApiError::BadRequest(m) => (StatusCode::BAD_REQUEST, m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, m),
+            ApiError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, m),
             ApiError::Internal(e) => {
                 tracing::error!("internal error: {e:#}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "internal server error".to_string())
@@ -101,6 +107,19 @@ pub fn severity(status: &str) -> u8 {
         "PENDING" => 1,
         _ => 0,
     }
+}
+
+pub async fn rate_limit_middleware(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let rpm = state.settings.get().api_rate_limit_rpm;
+    if state.rate_limiter.check_and_record(peer.ip(), rpm) {
+        return ApiError::TooManyRequests("rate limit exceeded, try again later".into()).into_response();
+    }
+    next.run(req).await
 }
 
 async fn health() -> Json<serde_json::Value> {

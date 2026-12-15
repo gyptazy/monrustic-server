@@ -34,7 +34,21 @@ pub struct Settings {
     /// Use Gravatar for users without an uploaded profile picture.
     #[serde(default)]
     pub gravatar_enabled: bool,
+    /// Maximum failed login attempts from a single IP before it is temporarily blocked.
+    /// Set to 0 to disable IP-based throttling.
+    #[serde(default = "default_login_max_attempts")]
+    pub login_max_attempts: u32,
+    /// How long (in minutes) a blocked IP must wait before it may try again.
+    #[serde(default = "default_login_ban_minutes")]
+    pub login_ban_minutes: u32,
+    /// Maximum API requests per IP per minute across all endpoints. Set to 0 to disable.
+    #[serde(default = "default_api_rate_limit_rpm")]
+    pub api_rate_limit_rpm: u32,
 }
+
+fn default_login_max_attempts() -> u32 { 10 }
+fn default_login_ban_minutes() -> u32 { 15 }
+fn default_api_rate_limit_rpm() -> u32 { 300 }
 
 impl Settings {
     /// Defaults from the YAML config file.
@@ -52,6 +66,9 @@ impl Settings {
             agents_enabled: true,
             history_retention_days: config.scheduler.history_retention_days,
             gravatar_enabled: false,
+            login_max_attempts: default_login_max_attempts(),
+            login_ban_minutes: default_login_ban_minutes(),
+            api_rate_limit_rpm: default_api_rate_limit_rpm(),
         }
     }
 
@@ -89,6 +106,15 @@ impl Settings {
         }
         if !(1..=3650).contains(&self.history_retention_days) {
             return Err("history must be kept between 1 and 3650 days".into());
+        }
+        if self.login_max_attempts > 1000 {
+            return Err("login max attempts must be between 0 and 1000".into());
+        }
+        if self.login_ban_minutes > 1440 {
+            return Err("login ban duration must be between 0 and 1440 minutes".into());
+        }
+        if self.api_rate_limit_rpm > 10_000 {
+            return Err("API rate limit must be between 0 and 10000 requests per minute".into());
         }
         Ok(())
     }
@@ -173,7 +199,8 @@ impl Listeners {
         let (stop, stopped) = oneshot::channel::<()>();
         let task = tokio::spawn(async move {
             // Accepting stops (and the socket closes) on shutdown; open connections finish their requests.
-            let serve = axum::serve(listener, app).with_graceful_shutdown(async move {
+            let serve = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
+                .with_graceful_shutdown(async move {
                 let _ = stopped.await;
             });
             if let Err(e) = serve.await {
