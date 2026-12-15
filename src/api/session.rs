@@ -1,7 +1,7 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
 
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{header, HeaderMap, HeaderValue},
     response::IntoResponse,
     Json,
@@ -50,7 +50,17 @@ async fn login_failed(username: &str, realm: &str, reason: &str) -> ApiError {
     ApiError::BadRequest("invalid username or password".into())
 }
 
-pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>) -> ApiResult<impl IntoResponse> {
+pub async fn login(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(req): Json<LoginRequest>,
+) -> ApiResult<impl IntoResponse> {
+    let ip = peer.ip();
+    let s = state.settings.get();
+    if state.throttle.is_banned(ip, s.login_max_attempts, s.login_ban_minutes) {
+        tracing::warn!("login blocked for {ip}: too many failed attempts");
+        return Err(ApiError::TooManyRequests("too many failed login attempts, try again later".into()));
+    }
     let username = req.username.trim();
     let realm_id = match req.realm.trim() {
         "" => "local",
@@ -68,7 +78,10 @@ pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>)
             .optional()?;
         match row {
             Some((id, hash)) if auth::verify_password(&req.password, &hash) => id,
-            _ => return Err(login_failed(username, realm_id, "wrong credentials").await),
+            _ => {
+                state.throttle.record_failure(ip);
+                return Err(login_failed(username, realm_id, "wrong credentials").await);
+            }
         }
     } else {
         let realm = realms::get(&state.db, realm_id)?.filter(|r| r.enabled);
@@ -81,6 +94,7 @@ pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>)
                 let msg = format!("{e:#}");
                 // Connection problems are worth showing; wrong credentials are not detailed.
                 if msg.contains("invalid username or password") {
+                    state.throttle.record_failure(ip);
                     return Err(login_failed(username, realm_id, &msg).await);
                 }
                 tracing::error!("LDAP realm '{realm_id}': {msg}");
@@ -89,6 +103,7 @@ pub async fn login(State(state): State<AppState>, Json(req): Json<LoginRequest>)
         };
         realms::provision(&state.db, realm, &ext).map_err(|e| ApiError::BadRequest(e.to_string()))?
     };
+    state.throttle.clear(ip);
     let headers = start_session(&state, user_id)?;
     tracing::info!("user '{username}' logged in (realm {realm_id})");
     Ok((headers, Json(json!({ "ok": true }))))
