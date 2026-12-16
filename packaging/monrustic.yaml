@@ -12,7 +12,7 @@ server:
   # Lifetime of a login session in hours.
   session_lifetime_hours: 12
   # Set to true when the interface is served via HTTPS (e.g. behind a reverse proxy).
-  secure_cookies: false
+  secure_cookies: true
 
 database:
   # SQLite database holding users, hosts, services and check history.

@@ -19,6 +19,11 @@ if [ "$1" = "configure" ]; then
             echo "Monrustic server started. Open http://<this host>:8080 and sign in as admin."
             echo "Retrieve the generated password with:"
             echo "  journalctl -u monrustic-server | grep 'default admin'"
+            echo ""
+            echo "NOTE: secure_cookies is enabled in /etc/monrustic/monrustic.yaml."
+            echo "      Browsers only send the session cookie over HTTPS. If you are not"
+            echo "      using a TLS reverse proxy, set secure_cookies: false to allow"
+            echo "      plain HTTP access."
         fi
     fi
 fi
