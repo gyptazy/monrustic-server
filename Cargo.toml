@@ -92,6 +92,11 @@ if [ -d /run/systemd/system ]; then
         systemctl try-restart monrustic-server.service || true
     else
         echo "Monrustic server installed. Start it with: systemctl enable --now monrustic-server"
+        echo ""
+        echo "NOTE: secure_cookies is enabled in /etc/monrustic/monrustic.yaml."
+        echo "      Browsers only send the session cookie over HTTPS. If you are not"
+        echo "      using a TLS reverse proxy, set secure_cookies: false to allow"
+        echo "      plain HTTP access."
     fi
 fi
 """
