@@ -90,7 +90,7 @@ impl Default for ServerConfig {
                 "[::]:8080".parse().unwrap(),
             ],
             session_lifetime_hours: 12,
-            secure_cookies: false,
+            secure_cookies: true,
         }
     }
 }
