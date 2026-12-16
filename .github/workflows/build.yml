@@ -1,4 +1,4 @@
-# Tests, builds binaries and packages (.deb, .rpm, .tar.gz) and, for tags,
+# Tests, builds binaries and packages (.deb, .rpm, FreeBSD .pkg, .tar.gz) and, for tags,
 # publishes them on the GitHub release of that tag (created when missing).
 name: Build
 
@@ -71,6 +71,73 @@ jobs:
           name: linux-${{ matrix.arch }}
           path: dist/*
 
+  # Cross-builds amd64 and aarch64 binaries against the libraries of a FreeBSD release (from its
+  # base.txz) and packages them in a FreeBSD VM, as GitHub has no FreeBSD runners. pkg only
+  # installs packages on the FreeBSD major version they were built for, so one per major. Like
+  # the official packages, they are built on the oldest supported minor release: pkg asks before
+  # installing a package built on a newer minor release than the running one.
+  #
+  # The server bundles SQLite (rusqlite feature = "bundled"), which compiles SQLite.c from source.
+  # Unlike the agent, the FreeBSD build therefore needs a C compiler, not just a linker. The same
+  # clang wrapper script is set as both CARGO_TARGET_..._LINKER and CC_<target> so the cc crate
+  # (used internally by rusqlite) can cross-compile SQLite for the target.
+  freebsd:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ["14.4", "15.0"]
+        arch: [x86_64, aarch64]
+    env:
+      # Outside of the workspace, which is copied into the VM.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../target
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: sed -i "0,/^version = \".*\"/s//version = \"${GITHUB_REF_NAME#v}\"/" Cargo.toml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.arch }}-unknown-freebsd
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: freebsd-${{ matrix.release }}-${{ matrix.arch }}
+          workspaces: ". -> ../target"
+      - name: Build
+        run: |
+          sudo apt-get install -y -q lld
+          target=${{ matrix.arch }}-unknown-freebsd
+          # FreeBSD names the architectures amd64 and arm64 (aarch64 in packages).
+          dist=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo arm64)
+          sysroot=$RUNNER_TEMP/sysroot
+          mkdir -p "$sysroot"
+          curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.txz" \
+            | tar -xJf - -C "$sysroot" ./lib ./usr/lib ./usr/include
+          # One wrapper script serves as both the C compiler (for bundled SQLite via rusqlite)
+          # and the linker; clang compiles .c files and links .o files with the same flags.
+          cc_wrapper=$RUNNER_TEMP/cc
+          printf '#!/bin/sh\nexec clang --target=%s%s --sysroot=%s -fuse-ld=lld "$@"\n' \
+            "$target" "${{ matrix.release }}" "$sysroot" > "$cc_wrapper"
+          chmod +x "$cc_wrapper"
+          export "CARGO_TARGET_$(echo "$target" | tr a-z- A-Z_)_LINKER=$cc_wrapper"
+          export "CC_$(echo "$target" | tr - _)=$cc_wrapper"
+          cargo build --release --target "$target"
+          install -D -m 0755 "$CARGO_TARGET_DIR/$target/release/$BIN" "build/$BIN"
+          file "build/$BIN"
+      - name: Package on FreeBSD ${{ matrix.release }}
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          run: |
+            set -ex
+            arch=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo aarch64)
+            sh packaging/freebsd/build-pkg.sh build/monrustic-server dist "$arch"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: freebsd-${{ matrix.release }}-${{ matrix.arch }}
+          path: dist/*.pkg
+
   # Installs, starts and removes the packages on the supported distributions.
   install-test:
     needs: linux
@@ -119,9 +186,58 @@ jobs:
           if [ "${{ matrix.kind }}" = deb ]; then apt-get purge -y monrustic-server; else dnf remove -y monrustic-server; fi
           test ! -e /usr/bin/monrustic-server
 
+  # Installs, starts and removes the FreeBSD packages in fresh VMs: amd64 on the minor release the
+  # packages were built on and the newest one, aarch64 (emulated) on the newest one.
+  freebsd-install-test:
+    needs: freebsd
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { release: "14.4", package: "14.4", arch: x86_64 }
+          - { release: "14.5", package: "14.4", arch: x86_64 }
+          - { release: "15.0", package: "15.0", arch: x86_64 }
+          - { release: "15.1", package: "15.0", arch: x86_64 }
+          - { release: "14.5", package: "14.4", arch: aarch64 }
+          - { release: "15.1", package: "15.0", arch: aarch64 }
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: freebsd-${{ matrix.package }}-${{ matrix.arch }}
+          path: dist
+      - name: Install, run and remove on FreeBSD ${{ matrix.release }} (${{ matrix.arch }})
+        uses: vmactions/freebsd-vm@v1
+        with:
+          release: ${{ matrix.release }}
+          arch: ${{ matrix.arch }}
+          run: |
+            set -ex
+            freebsd-version
+            # No input: a question from pkg (e.g. about a package built on a newer minor release)
+            # must not read the rest of this script as its answer.
+            pkg add dist/monrustic-server-*.pkg </dev/null
+            monrustic-server --version
+            id monrustic
+            test "$(stat -f '%Su:%Sg %Lp' /usr/local/etc/monrustic/monrustic.yaml)" = "root:monrustic 640"
+            test "$(stat -f '%Su' /var/lib/monrustic-server)" = monrustic
+            test -f /usr/local/etc/rc.d/monrustic_server
+            sysrc monrustic_server_enable=YES
+            # The database path in the sample config points to /var/lib/monrustic-server which the
+            # post-install script creates; the server starts and generates an admin user on boot.
+            service monrustic_server start </dev/null >/dev/null 2>&1
+            for i in $(seq 1 30); do fetch -qo - http://127.0.0.1:8080/api/health 2>/dev/null && break; sleep 1; done
+            fetch -qo - http://127.0.0.1:8080/api/health
+            test -f /var/lib/monrustic-server/monrustic.db
+            grep 'default admin' /var/log/messages
+            pkg delete -y monrustic-server
+            sleep 2
+            if pgrep -f 'monrustic-server --config'; then exit 1; fi
+            test ! -e /usr/local/bin/monrustic-server
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, install-test]
+    needs: [linux, freebsd, install-test, freebsd-install-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
