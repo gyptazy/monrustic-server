@@ -1,0 +1,39 @@
+#!/bin/sh
+#
+# PROVIDE: monrustic_server
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf:  monrustic_server_enable="YES"
+#
+# monrustic_server_config: configuration file (/usr/local/etc/monrustic/monrustic.yaml)
+# monrustic_server_user:   user the server runs as (monrustic)
+
+. /etc/rc.subr
+
+name="monrustic_server"
+rcvar="monrustic_server_enable"
+
+load_rc_config $name
+: ${monrustic_server_enable:="NO"}
+: ${monrustic_server_config:="/usr/local/etc/monrustic/monrustic.yaml"}
+: ${monrustic_server_user:="monrustic"}
+
+# rc.subr starts daemon(8) as ${monrustic_server_user} (with su), so the pid file lives in a
+# directory of that user. (daemon -u fails to start the server after its own privilege drop.)
+rundir="/var/run/${name}"
+pidfile="${rundir}/${name}.pid"
+start_precmd="${name}_prestart"
+command="/usr/sbin/daemon"
+# The pid file holds the pid of daemon(8), so procname stays daemon.
+program="/usr/local/bin/monrustic-server"
+# daemon(8) supervises the server (restarting it if it exits) and writes its own pid to the
+# pid file; the server's output goes to syslog.
+command_args="-r -S -T monrustic-server -P ${pidfile} ${program} --config ${monrustic_server_config}"
+
+monrustic_server_prestart()
+{
+    install -d -o "${monrustic_server_user}" -m 0755 "${rundir}"
+}
+
+run_rc_command "$1"
