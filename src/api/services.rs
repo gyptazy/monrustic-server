@@ -164,8 +164,8 @@ pub async fn create_service(
     user.require(Role::Editor)?;
     let v = validate(&state, &input)?;
     let conn = state.db.conn();
-    let monitoring = host_monitoring(&conn, input.host_id)?;
-    let message = if monitoring == "active" { AWAITING_AGENT } else { "Waiting for first check" };
+    host_monitoring(&conn, input.host_id)?;
+    let message = if input.check_type == crate::agents::AGENT_CHECK { AWAITING_AGENT } else { "Waiting for first check" };
     conn.execute(
         "INSERT INTO services (host_id, name, check_type, params, interval_s, timeout_s, enabled, message, next_check)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -227,15 +227,7 @@ pub async fn delete_service(State(state): State<AppState>, user: CurrentUser, Pa
 pub async fn check_now(State(state): State<AppState>, user: CurrentUser, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     user.require(Role::Editor)?;
     let job = scheduler::load_job(&state.db, id)?.ok_or(ApiError::NotFound)?;
-    let monitoring = {
-        let conn = state.db.conn();
-        conn.query_row(
-            "SELECT h.monitoring FROM services s JOIN hosts h ON h.id = s.host_id WHERE s.id = ?1",
-            params![id],
-            |r| r.get::<_, String>(0),
-        )?
-    };
-    if monitoring == "active" || job.check_type == crate::agents::AGENT_CHECK {
+    if job.check_type == crate::agents::AGENT_CHECK {
         return Err(ApiError::BadRequest("this service's results are reported by the Monrustic agent".into()));
     }
     let (result, duration) = scheduler::run_job(&state, &job).await?;

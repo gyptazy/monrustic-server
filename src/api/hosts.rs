@@ -420,7 +420,7 @@ pub async fn update_host(
     // Results of the passive checks do not apply to the agent.
     if input.monitoring == "active" && previous == "passive" {
         tx.execute(
-            "UPDATE services SET status = 'PENDING', message = 'Awaiting agent (active monitoring)' WHERE host_id = ?1",
+            "UPDATE services SET status = 'PENDING', message = 'Awaiting agent (active monitoring)' WHERE host_id = ?1 AND check_type = 'agent'",
             params![id],
         )?;
     }
