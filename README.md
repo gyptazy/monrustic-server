@@ -62,8 +62,8 @@ Monrustic Server is a lightweight (less than 10 MB), self-hosted monitoring serv
 The Monrustic server can be installed in less than 5 minutes on an already running Debian system by running the following commands.
 
 ```
-wget https://github.com/gyptazy/monrustic-server/releases/download/v0.3.0/monrustic-server_0.3.0-1_amd64.deb
-apt-get -y install ./monrustic-server_0.3.0-1_amd64.deb
+wget https://github.com/gyptazy/monrustic-server/releases/download/v0.4.0/monrustic-server_0.4.0-1_amd64.deb
+apt-get -y install ./monrustic-server_0.4.0-1_amd64.deb
 journalctl -u monrustic-server | grep "default admin"
 ```
 
