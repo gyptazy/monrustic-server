@@ -39,6 +39,11 @@ agents:
   listen:
     - "0.0.0.0:7071"
     - "[::]:7071"
+  # Address agents use to reach this server ("host:port"), written into the agent configurations
+  # the web interface generates. Empty: the host name in the browser and the first port above.
+  # Set it when agents connect under another name, e.g. behind a reverse proxy. Can also be set
+  # under Settings in the web interface.
+  # address: "monitoring.example.com:7071"
 
 logging:
   # error, warn, info, debug or trace (RUST_LOG overrides this).

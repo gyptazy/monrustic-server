@@ -1238,6 +1238,8 @@ function settingsForm(s) {
       <div class="field">${checkbox('agents_enabled', 'Allow Monrustic agents to connect', s.agents_enabled)}
         <div class="help">Agents report the results of hosts using active monitoring. When not allowed, every agent request is denied.
         Existing connections are closed with their next report.</div></div>
+      ${field('Agent address', textInput('agent_address', s.agent_address || '', `maxlength="260" placeholder="${esc(agentAddress({ ports: agentServer.ports }))}"`),
+        'Host name and port agents use to reach this server, written into the configurations generated for agents. Set it when agents connect under another name than the web interface, e.g. behind a reverse proxy. Empty: the host name in the browser and the agent port.')}
       <div class="field"><span class="label">Server public key</span>
         <div class="token-box"><span class="grow mono small">${esc(agentServer.public_key)}</span>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(agentServer.public_key)}"`)}</div>
         <div class="help">Agents connect to TCP port ${esc(agentServer.ports.join(', '))} (set in the config file) and authenticate with the
@@ -1684,6 +1686,7 @@ async function viewSettings(_p, _q, refresh) {
       port: Number(f.port.value),
       listen_addresses: mode[2] || f.listen_addresses.value.split(/[\s,]+/).filter(Boolean),
       agents_enabled: f.agents_enabled.checked,
+      agent_address: f.agent_address.value.trim(),
       history_retention_days: Number(f.history_retention_days.value),
       gravatar_enabled: f.gravatar_enabled.checked,
     };
@@ -2417,10 +2420,16 @@ function apiKeyForm() {
   });
 }
 
-function showAgentKey(k) {
-  const port = k.server.ports[0] || 7071;
+/** Address agents connect to: the configured one, or the browser's host name and the first agent port. */
+function agentAddress(server) {
+  if (server.address) return server.address;
+  const port = server.ports[0] || 7071;
   const host = location.hostname.includes(':') && !location.hostname.startsWith('[') ? `[${location.hostname}]` : location.hostname;
-  const config = `server: "${host}:${port}"
+  return `${host}:${port}`;
+}
+
+function showAgentKey(k) {
+  const config = `server: "${agentAddress(k.server)}"
 server_public_key: "${k.server.public_key}"
 hostname: "${k.hostname}"
 private_key: "${k.private_key}"`;
@@ -2434,7 +2443,9 @@ private_key: "${k.private_key}"`;
       Windows: <span class="mono">agent.yaml</span> in the installation directory) and restart the agent.</div>
       <div class="field section-gap"><span class="label">Agent configuration</span>
         <div class="token-box"><pre class="grow mono small pre">${esc(config)}</pre>${iconBtn('copy', 'copy', 'Copy', `data-value="${esc(config)}"`)}</div>
-        <div class="help">Adjust the server address if agents reach Monrustic under another name than this browser.</div></div>`,
+        <div class="help">${k.server.address
+          ? 'The server address is set under Settings &rarr; Agents.'
+          : 'Adjust the server address if agents reach Monrustic under another name than this browser, or set it once under Settings &rarr; Agents.'}</div></div>`,
     onSubmit: async () => {},
   });
 }
