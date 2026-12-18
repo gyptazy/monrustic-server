@@ -20,11 +20,14 @@ pub struct Config {
 pub struct AgentsConfig {
     /// Addresses Monrustic agents connect to (Noise protocol over TCP).
     pub listen: Vec<SocketAddr>,
+    /// Address agents use to reach this server ("host:port"), shown in generated agent
+    /// configurations. Empty: the host name of the browser and the first listen port.
+    pub address: String,
 }
 
 impl Default for AgentsConfig {
     fn default() -> Self {
-        Self { listen: vec!["0.0.0.0:7071".parse().unwrap(), "[::]:7071".parse().unwrap()] }
+        Self { listen: vec!["0.0.0.0:7071".parse().unwrap(), "[::]:7071".parse().unwrap()], address: String::new() }
     }
 }
 
