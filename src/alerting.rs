@@ -44,6 +44,9 @@ pub struct Events {
     pub acknowledgements: bool,
     /// No service alerts while their host is DOWN or UNREACHABLE (the host alert covers it).
     pub suppress_services_of_down_hosts: bool,
+    /// Minimum consecutive failed checks before the first notification is sent. Default: 3.
+    #[serde(default = "default_notify_after_checks")]
+    pub notify_after_checks: u32,
 }
 
 impl Default for Events {
@@ -57,6 +60,7 @@ impl Default for Events {
             host_recoveries: true,
             acknowledgements: true,
             suppress_services_of_down_hosts: true,
+            notify_after_checks: 3,
         }
     }
 }
@@ -111,6 +115,10 @@ pub struct Webhook {
 
 fn yes() -> bool {
     true
+}
+
+fn default_notify_after_checks() -> u32 {
+    3
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -450,19 +458,25 @@ impl Alerter {
             });
         }
         let Some((host_id, host_name, host_address, service_name, enabled)) = host_of_service else { return Ok(()) };
-        if previous == state {
-            return Ok(());
-        }
-        crate::handling::clear_stale_service_ack(&conn, service_id, state)?;
         if !enabled {
             return Ok(());
         }
-        let alerted: Option<String> =
-            conn.query_row("SELECT state FROM service_alert_state WHERE service_id = ?1", params![service_id], |r| r.get(0)).ok();
+        crate::handling::clear_stale_service_ack(&conn, service_id, state)?;
+
+        // Current alert tracking: consecutive failure count and whether a notification was sent.
+        let existing: Option<(String, i64, bool)> = conn
+            .query_row(
+                "SELECT state, consecutive_failures, alerted FROM service_alert_state WHERE service_id = ?1",
+                params![service_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, bool>(2)?)),
+            )
+            .ok();
+        let was_alerted = existing.as_ref().map(|(_, _, a)| *a).unwrap_or(false);
+
         if state == "OK" || state == "PENDING" {
             conn.execute("DELETE FROM service_alert_state WHERE service_id = ?1", params![service_id])?;
-            // Recoveries only for problems that were alerted (not for suppressed or filtered ones).
-            if alerted.is_none() || !settings.events.service_recoveries || state == "PENDING" {
+            // Send a recovery only when a notification was previously sent for this problem.
+            if !was_alerted || !settings.events.service_recoveries || state == "PENDING" {
                 return Ok(());
             }
         } else {
@@ -477,12 +491,34 @@ impl Alerter {
             if crate::handling::service_in_downtime(&conn, service_id, host_id)? {
                 return Ok(());
             }
+
+            // Count consecutive failures. Same-state repeats keep incrementing; a state change
+            // while already in a problem resets the count (new problem instance).
+            let new_failures = match &existing {
+                Some((prev_state, count, _)) if prev_state == state => count + 1,
+                _ => 1,
+            };
+            let threshold = settings.events.notify_after_checks.max(1) as i64;
+            // Alert when the threshold is first reached, or immediately when the state changes
+            // while a notification was already sent (escalation / severity change).
+            let state_escalated = previous != state && was_alerted;
+            let should_alert = state_escalated || (new_failures >= threshold && !was_alerted);
+
             conn.execute(
-                "INSERT INTO service_alert_state (service_id, state) VALUES (?1, ?2)
-                 ON CONFLICT(service_id) DO UPDATE SET state = excluded.state",
-                params![service_id, state],
+                "INSERT INTO service_alert_state (service_id, state, consecutive_failures, alerted)
+                 VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(service_id) DO UPDATE
+                     SET state               = excluded.state,
+                         consecutive_failures = excluded.consecutive_failures,
+                         alerted             = excluded.alerted",
+                params![service_id, state, new_failures, should_alert || was_alerted],
             )?;
+
+            if !should_alert {
+                return Ok(());
+            }
         }
+
         self.enqueue(Event {
             kind: "service",
             host_id,

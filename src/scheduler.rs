@@ -60,7 +60,7 @@ fn claim_due(db: &Db) -> Result<Vec<Job>> {
     Ok(jobs)
 }
 
-/// Stores a check result; returns the previous status when the status changed.
+/// Stores a check result; returns the previous status when one existed (even if unchanged).
 pub fn store_result(db: &Db, service_id: i64, result: &CheckResult, duration_ms: f64) -> Result<Option<String>> {
     let ts = now();
     let metrics = serde_json::to_string(&result.metrics)?;
@@ -79,7 +79,7 @@ pub fn store_result(db: &Db, service_id: i64, result: &CheckResult, duration_ms:
         "INSERT INTO check_results (service_id, ts, status, message, duration_ms, metrics) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![service_id, ts, status, result.message, duration_ms, metrics],
     )?;
-    Ok(previous.filter(|p| p != status))
+    Ok(previous)
 }
 
 /// Executes a single job and stores its result.

@@ -131,8 +131,10 @@ CREATE TABLE IF NOT EXISTS host_alert_state (
 
 -- Last problem state an alert was sent for, so recoveries are only sent for alerted problems.
 CREATE TABLE IF NOT EXISTS service_alert_state (
-    service_id INTEGER PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
-    state      TEXT NOT NULL
+    service_id           INTEGER PRIMARY KEY REFERENCES services(id) ON DELETE CASCADE,
+    state                TEXT NOT NULL,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    alerted              INTEGER NOT NULL DEFAULT 0
 );
 
 -- Delivered (or failed) alerts.
@@ -239,6 +241,19 @@ impl Db {
         )?;
         // The Proxmox check was renamed from `proxmox` to `proxmox_ve`.
         conn.execute("UPDATE services SET check_type = 'proxmox_ve' WHERE check_type = 'proxmox'", [])?;
+        // Notification delay: track consecutive failures and whether a notification was sent.
+        let has_notif_delay: bool = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('service_alert_state') WHERE name = 'consecutive_failures'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )? > 0;
+        if !has_notif_delay {
+            conn.execute_batch(
+                "ALTER TABLE service_alert_state ADD COLUMN consecutive_failures INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE service_alert_state ADD COLUMN alerted INTEGER NOT NULL DEFAULT 0;
+                 UPDATE service_alert_state SET alerted = 1;",
+            )?;
+        }
         Ok(Self(Arc::new(Mutex::new(conn))))
     }
 

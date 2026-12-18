@@ -1518,6 +1518,7 @@ function alertingForm(a, info) {
         ${checkbox('host_recoveries', 'Host recoveries', ev.host_recoveries)}
       </div>
       ${checkbox('suppress_services_of_down_hosts', 'No service alerts while their host is down or unreachable', ev.suppress_services_of_down_hosts)}
+      ${field('Notify after', `<input class="input" type="number" name="notify_after_checks" min="1" max="100" value="${esc(ev.notify_after_checks ?? 3)}">`, 'Consecutive failed checks required before the first notification is sent. Default: 3.')}
       ${field('Link URL', textInput('base_url', a.base_url, `placeholder="${esc(location.origin)}"`), 'Address of this web interface, used for links in alerts. Empty: no links.')}
 
       <h3 class="form-section">Email</h3>
@@ -1564,6 +1565,7 @@ function collectAlerting(f) {
       service_problems: f.service_problems.checked, service_warnings: f.service_warnings.checked, service_recoveries: f.service_recoveries.checked,
       host_down: f.host_down.checked, host_unreachable: f.host_unreachable.checked, host_recoveries: f.host_recoveries.checked,
       suppress_services_of_down_hosts: f.suppress_services_of_down_hosts.checked,
+      notify_after_checks: Number(f.notify_after_checks.value) || 3,
     },
     email: {
       enabled: f.email_enabled.checked, transport: f.transport.value, from: f.from.value.trim(),
