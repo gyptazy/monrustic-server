@@ -18,7 +18,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY web ./web
 COPY plugins ./plugins
-RUN cargo build --release --locked
+RUN cargo build --release
 
 FROM debian:trixie-slim
 RUN apt-get update \
