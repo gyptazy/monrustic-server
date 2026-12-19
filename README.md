@@ -22,6 +22,7 @@ Monrustic Server is a lightweight (less than 10 MB), self-hosted monitoring serv
   - [Debian Package](#debian-package)
   - [RedHat Package](#redhat-package)
   - [Manual Installation](#manual-installation)
+  - [Container Image](#container-image)
   - [From Source](#from-source)
   - [Package Contents](#package-contents)
 - [Ports & Firewalling](#ports--firewalling)
@@ -123,6 +124,13 @@ install -m 0755 plugins/check_tcp.sh /etc/monrustic/plugins/
 chown monrustic:monrustic /var/lib/monrustic-server
 install -m 0644 deploy/monrustic-server.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now monrustic-server
+```
+
+### Container Image
+The official Monrustic server container image is available for amd64 and arm64 at the following registry:
+
+```
+packages.gyptazy.com/gyptazy/monrustic-server:latest
 ```
 
 ### From Source
