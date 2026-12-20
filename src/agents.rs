@@ -544,10 +544,13 @@ pub fn start(state: AppState) {
 
 /// Agent connection details for the API.
 pub fn server_info(state: &AppState) -> Value {
+    let settings = state.settings.get();
     json!({
         "public_key": state.agents.public_key(),
         "ports": state.config.agents.listen.iter().map(|a| a.port()).collect::<std::collections::BTreeSet<_>>(),
-        "enabled": state.settings.get().agents_enabled,
+        "enabled": settings.agents_enabled,
+        // Empty: the web interface uses the browser's host name and the first port.
+        "address": settings.agent_address,
     })
 }
 

@@ -34,6 +34,9 @@ pub struct SettingsInput {
     port: u32,
     listen_addresses: Vec<String>,
     agents_enabled: bool,
+    /// Omitted: keep the current value.
+    #[serde(default)]
+    agent_address: Option<String>,
     history_retention_days: i64,
     #[serde(default)]
     gravatar_enabled: bool,
@@ -62,10 +65,12 @@ pub async fn update_settings(
             addresses.push(ip);
         }
     }
+    let old = state.settings.get();
     let new = Settings {
         port: u16::try_from(input.port).map_err(|_| ApiError::BadRequest("port must be between 1 and 65535".into()))?,
         listen_addresses: addresses,
         agents_enabled: input.agents_enabled,
+        agent_address: input.agent_address.map_or(old.agent_address.clone(), |a| a.trim().to_string()),
         history_retention_days: input.history_retention_days,
         gravatar_enabled: input.gravatar_enabled,
         login_max_attempts: input.login_max_attempts,
@@ -73,7 +78,6 @@ pub async fn update_settings(
         api_rate_limit_rpm: input.api_rate_limit_rpm,
     };
     new.validate().map_err(ApiError::BadRequest)?;
-    let old = state.settings.get();
 
     // Switch the listeners first: nothing is saved when the new addresses cannot be bound.
     if new.socket_addrs() != old.socket_addrs() {
@@ -86,10 +90,11 @@ pub async fn update_settings(
     new.save(&state.db).map_err(ApiError::Internal)?;
     state.settings.set(new.clone());
     tracing::info!(
-        "user '{}' changed settings: listen {:?}, agents {}, history {} days, gravatar {}, login throttle {}/{} min, api rate limit {} rpm",
+        "user '{}' changed settings: listen {:?}, agents {} at {}, history {} days, gravatar {}, login throttle {}/{} min, api rate limit {} rpm",
         user.username,
         new.socket_addrs(),
         if new.agents_enabled { "allowed" } else { "denied" },
+        if new.agent_address.is_empty() { "<browser host>" } else { &new.agent_address },
         new.history_retention_days,
         if new.gravatar_enabled { "on" } else { "off" },
         new.login_max_attempts,

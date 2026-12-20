@@ -29,6 +29,10 @@ pub struct Settings {
     pub listen_addresses: Vec<IpAddr>,
     /// Whether Monrustic agents may connect (active monitoring).
     pub agents_enabled: bool,
+    /// Address agents use to reach this server ("host:port"), shown in generated agent
+    /// configurations. Empty: the host name of the browser and the first agent port.
+    #[serde(default)]
+    pub agent_address: String,
     /// Days of check history (states, messages and metrics) to keep.
     pub history_retention_days: i64,
     /// Use Gravatar for users without an uploaded profile picture.
@@ -64,6 +68,7 @@ impl Settings {
             port: listen.first().map(|a| a.port()).unwrap_or(8080),
             listen_addresses: addresses,
             agents_enabled: true,
+            agent_address: config.agents.address.trim().to_string(),
             history_retention_days: config.scheduler.history_retention_days,
             gravatar_enabled: false,
             login_max_attempts: default_login_max_attempts(),
@@ -107,6 +112,7 @@ impl Settings {
         if !(1..=3650).contains(&self.history_retention_days) {
             return Err("history must be kept between 1 and 3650 days".into());
         }
+        validate_agent_address(&self.agent_address)?;
         if self.login_max_attempts > 1000 {
             return Err("login max attempts must be between 0 and 1000".into());
         }
@@ -123,6 +129,36 @@ impl Settings {
         let set: BTreeSet<SocketAddr> = self.listen_addresses.iter().map(|ip| SocketAddr::new(*ip, self.port)).collect();
         set.into_iter().collect()
     }
+}
+
+/// An agent address is empty (derived in the browser) or "host", "host:port" or "[v6]:port",
+/// as the agent's `server` option accepts it.
+fn validate_agent_address(address: &str) -> Result<(), String> {
+    if address.is_empty() {
+        return Ok(());
+    }
+    let invalid = || Err(format!("'{address}' is not a valid agent address; use host:port, e.g. monitoring.example.com:7071"));
+    if address.len() > 260 || address.contains("://") || address.chars().any(|c| c.is_whitespace() || c == '/' || c == '"') {
+        return invalid();
+    }
+    let (host, port) = if let Some(rest) = address.strip_prefix('[') {
+        match rest.split_once(']') {
+            Some((ip, tail)) if ip.parse::<std::net::Ipv6Addr>().is_ok() => (ip, tail.strip_prefix(':')),
+            _ => return invalid(),
+        }
+    } else if address.matches(':').count() > 1 {
+        // A bare IPv6 address without port.
+        return if address.parse::<std::net::Ipv6Addr>().is_ok() { Ok(()) } else { invalid() };
+    } else {
+        match address.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (address, None),
+        }
+    };
+    if host.is_empty() || port.is_some_and(|p| p.parse::<u16>().map_or(true, |p| p == 0)) {
+        return invalid();
+    }
+    Ok(())
 }
 
 /// Reads a JSON value stored in the settings table.
@@ -287,5 +323,32 @@ impl Listeners {
         }
         self.running.lock().unwrap_or_else(|e| e.into_inner()).extend(started);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_agent_address;
+
+    #[test]
+    fn agent_address() {
+        for ok in ["", "monitoring.example.com", "monitoring.example.com:7071", "192.0.2.10:7071", "[2001:db8::10]:7071", "2001:db8::10"] {
+            assert!(validate_agent_address(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "https://monitoring.example.com",
+            "monitoring.example.com:0",
+            "monitoring.example.com:70710",
+            "monitoring.example.com:port",
+            "monitoring example.com",
+            "monitoring.example.com/agents",
+            ":7071",
+            "[2001:db8::10",
+            "[not-v6]:7071",
+            "2001:db8::zz",
+            "host\":7071",
+        ] {
+            assert!(validate_agent_address(bad).is_err(), "{bad}");
+        }
     }
 }

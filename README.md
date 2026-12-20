@@ -162,6 +162,8 @@ Incoming connections to the Monrustic server:
 
 Both ports listen on IPv4 and IPv6. You can change the web port with `server.listen` in `/etc/monrustic/monrustic.yaml` or under Settings in the web interface, and the agent port with `agents.listen` in the configuration file (restart required). The web interface itself serves plain HTTP. For HTTPS, put it behind a reverse proxy and set `secure_cookies: true`. Monrustic agents only connect out to the server; they don't open any listening port of their own.
 
+The web interface writes the server address into the configurations it generates for agents. By default it uses the host name in your browser and the agent port. If agents reach the server under another name, for example when the web interface is behind a reverse proxy that doesn't forward port 7071, set `agents.address` in the configuration file or *Agent address* under Settings, e.g. `monitoring.example.com:7071`.
+
 Outgoing connections from the Monrustic server (only the ones you use):
 
 | Port | Protocol | Purpose |
@@ -196,7 +198,7 @@ password, the profile or API keys.
 | `/api/summary` | dashboard data |
 | `/api/hosts`, `/api/hosts/{id}`, `/api/os-types` | hosts |
 | `/api/hosts/{id}/agent-key` | generate an agent keypair (POST), set the agent's public key (PUT), remove it (DELETE) |
-| `/api/agent-server` | server public key and agent ports |
+| `/api/agent-server` | server public key, agent ports and the address agents connect to |
 | `/api/hostgroups`, `/api/hostgroups/{id}` | host groups |
 | `/api/services`, `/api/services/{id}`, `/api/services/{id}/check`, `/api/services/{id}/history` | services |
 | `/api/check-types`, `/api/check-types/reload` | check plugins |
