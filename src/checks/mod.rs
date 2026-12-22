@@ -20,6 +20,7 @@ pub mod script;
 pub mod ssh;
 pub mod ssl;
 pub mod synapse;
+pub mod truenas;
 pub mod web;
 
 use std::{
@@ -422,6 +423,11 @@ impl Registry {
             Arc::new(pbs::ProxmoxBackup),
             Arc::new(forgejo::Forgejo),
             Arc::new(synapse::Synapse),
+            Arc::new(truenas::TruenasAlerts),
+            Arc::new(truenas::TruenasZpool),
+            Arc::new(truenas::TruenasZpoolCapacity),
+            Arc::new(truenas::TruenasDiskTemps),
+            Arc::new(truenas::TruenasUpdate),
             Arc::new(agent::AgentCheck),
         ];
         for p in builtins {
