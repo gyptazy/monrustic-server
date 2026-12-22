@@ -23,6 +23,7 @@ pub mod synapse;
 pub mod truenas;
 pub mod web;
 pub mod xenorchestra;
+pub mod zsvirt;
 
 use std::{
     collections::BTreeMap,
@@ -431,6 +432,11 @@ impl Registry {
             Arc::new(truenas::TruenasUpdate),
             Arc::new(xenorchestra::XenOrchestraHosts),
             Arc::new(xenorchestra::XenOrchestraSR),
+            Arc::new(zsvirt::ZSvirtHosts),
+            Arc::new(zsvirt::ZSvirtVMs),
+            Arc::new(zsvirt::ZSvirtManagement),
+            Arc::new(zsvirt::ZSvirtNetworks),
+            Arc::new(zsvirt::ZSvirtClusters),
             Arc::new(agent::AgentCheck),
         ];
         for p in builtins {
