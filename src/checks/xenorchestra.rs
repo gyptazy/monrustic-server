@@ -370,7 +370,7 @@ mod tests {
 
     #[test]
     fn all_hosts_running() {
-        let hosts = vec![
+        let hosts = [
             host("xcp-01", "Running", true),
             host("xcp-02", "Running", true),
         ];
@@ -382,7 +382,7 @@ mod tests {
 
     #[test]
     fn offline_host_detected() {
-        let hosts = vec![
+        let hosts = [
             host("xcp-01", "Running", true),
             host("xcp-02", "Halted", true),
         ];
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn disabled_host_detected() {
-        let hosts = vec![
+        let hosts = [
             host("xcp-01", "Running", true),
             host("xcp-02", "Running", false),
         ];
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn broken_sr_detected() {
-        let srs = vec![
+        let srs = [
             sr("Local storage", false, "user", 1_000_000_000, 500_000_000),
             sr("NFS-1", true, "user", 2_000_000_000, 100_000_000),
         ];
