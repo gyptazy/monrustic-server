@@ -22,6 +22,7 @@ pub mod ssl;
 pub mod synapse;
 pub mod truenas;
 pub mod web;
+pub mod xenorchestra;
 
 use std::{
     collections::BTreeMap,
@@ -428,6 +429,8 @@ impl Registry {
             Arc::new(truenas::TruenasZpoolCapacity),
             Arc::new(truenas::TruenasDiskTemps),
             Arc::new(truenas::TruenasUpdate),
+            Arc::new(xenorchestra::XenOrchestraHosts),
+            Arc::new(xenorchestra::XenOrchestraSR),
             Arc::new(agent::AgentCheck),
         ];
         for p in builtins {
