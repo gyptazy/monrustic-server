@@ -550,8 +550,6 @@ impl CheckPlugin for TruenasUpdate {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn alert_level_classification() {
         let crit_levels = ["CRITICAL", "ALERT"];
