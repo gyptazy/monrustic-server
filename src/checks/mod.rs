@@ -10,6 +10,7 @@ pub mod conn;
 pub mod database;
 pub mod dns;
 pub mod dnszone;
+pub mod forgejo;
 pub mod icmp;
 pub mod mail;
 pub mod ntp;
@@ -18,6 +19,7 @@ pub mod proxmox;
 pub mod script;
 pub mod ssh;
 pub mod ssl;
+pub mod synapse;
 pub mod web;
 
 use std::{
@@ -418,6 +420,8 @@ impl Registry {
             Arc::new(dnszone::DnsZone),
             Arc::new(proxmox::ProxmoxVe),
             Arc::new(pbs::ProxmoxBackup),
+            Arc::new(forgejo::Forgejo),
+            Arc::new(synapse::Synapse),
             Arc::new(agent::AgentCheck),
         ];
         for p in builtins {
