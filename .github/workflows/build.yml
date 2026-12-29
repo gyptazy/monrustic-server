@@ -106,7 +106,7 @@ jobs:
           workspaces: ". -> ../target"
       - name: Build
         run: |
-          sudo apt-get install -y -q lld zstd
+          sudo apt-get install -y -q lld
           target=${{ matrix.arch }}-unknown-freebsd
           # FreeBSD names the architectures amd64 and arm64 (aarch64 in packages).
           dist=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo arm64)
@@ -114,27 +114,16 @@ jobs:
           dist_sub=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo aarch64)
           sysroot=$RUNNER_TEMP/sysroot
           mkdir -p "$sysroot"
-          # FreeBSD release archives may use XZ (.txz) or Zstandard (.tzst) compression,
-          # and either a single-arch (releases/amd64/) or double-arch (releases/amd64/amd64/)
-          # URL path depending on the release. Try all combinations; stop on first success.
-          base=$RUNNER_TEMP/base
-          base_url="https://download.freebsd.org/releases"
+          # FreeBSD releases use XZ-compressed base.txz archives. The download path is either
+          # single-arch (releases/amd64/X.Y-RELEASE/) or double-arch (releases/amd64/amd64/X.Y-RELEASE/)
+          # depending on the release; try both.
+          base=$RUNNER_TEMP/base.txz
           rel="${{ matrix.release }}-RELEASE"
-          downloaded=false
-          for url in \
-            "$base_url/$dist/$rel/base.txz" \
-            "$base_url/$dist/$dist_sub/$rel/base.txz" \
-            "$base_url/$dist/$rel/base.tzst" \
-            "$base_url/$dist/$dist_sub/$rel/base.tzst"; do
-            echo "Trying $url"
-            if curl -sfL --retry 3 "$url" -o "$base"; then
-              echo "Downloaded from $url"
-              downloaded=true
-              break
-            fi
-          done
-          $downloaded || { echo "Could not download FreeBSD ${{ matrix.release }} sysroot from any known URL"; exit 1; }
-          tar -xf "$base" -C "$sysroot" ./lib ./usr/lib ./usr/include
+          base_url="https://download.freebsd.org/releases"
+          if ! curl -sfL --retry 3 "$base_url/$dist/$rel/base.txz" -o "$base"; then
+            curl -sfL --retry 3 "$base_url/$dist/$dist_sub/$rel/base.txz" -o "$base"
+          fi
+          tar -xJf "$base" -C "$sysroot" ./lib ./usr/lib ./usr/include
           # One wrapper script serves as both the C compiler (for bundled SQLite via rusqlite)
           # and the linker; clang compiles .c files and links .o files with the same flags.
           cc_wrapper=$RUNNER_TEMP/cc
