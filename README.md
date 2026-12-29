@@ -25,6 +25,8 @@ Monrustic Server is a lightweight (less than 10 MB), self-hosted monitoring serv
   - [Container Image](#container-image)
   - [From Source](#from-source)
   - [Package Contents](#package-contents)
+- [Configuration](#configuration)
+  - [Database](#database)
 - [Ports & Firewalling](#ports--firewalling)
 - [REST API](#rest-api)
 - [Documentation](#documentation)
@@ -151,6 +153,34 @@ Following files are shipped by the packages Monrustic server:
 | `/var/lib/monrustic-server/` | database |
 | `/usr/lib/systemd/system/monrustic-server.service` | systemd unit |
 
+
+## Configuration
+### Database
+Monrustic defaults to a built-in SQLite database — no additional setup required. For larger deployments or if you prefer a dedicated database server, you can optionally switch to PostgreSQL.
+
+#### PostgreSQL setup
+Create the role and database before starting Monrustic:
+
+```sql
+CREATE ROLE monrustic WITH LOGIN ENCRYPTED PASSWORD '<PASSWORD>';
+CREATE DATABASE monrustic OWNER monrustic;
+GRANT ALL PRIVILEGES ON DATABASE monrustic TO monrustic;
+GRANT ALL ON SCHEMA public TO monrustic;
+ALTER SCHEMA public OWNER TO monrustic;
+```
+
+Monrustic automatically initializes the full database schema on first start — no manual table creation needed.
+
+#### Switching to PostgreSQL
+**Via the configuration file** — set `engine` and `postgres_url` under the `database` section in `/etc/monrustic/monrustic.yaml` and restart the service:
+
+```yaml
+database:
+  engine: postgres
+  postgres_url: "postgres://monrustic:<PASSWORD>@localhost/monrustic"
+```
+
+**Via the web interface** — go to **Settings → Database**, select *PostgreSQL*, enter the connection URL and click *Save & Restart*. Monrustic will verify the connection, initialize the schema and restart automatically.
 
 ## Ports & Firewalling
 Incoming connections to the Monrustic server:
