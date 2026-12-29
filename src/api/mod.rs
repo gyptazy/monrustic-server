@@ -1,6 +1,7 @@
 mod account;
 mod alerting;
 mod avatars;
+mod database;
 mod handling;
 pub(crate) mod hosts;
 mod realms;
@@ -178,4 +179,6 @@ pub fn router() -> Router<AppState> {
         .route("/api/users/{id}", axum::routing::put(users::update_user).delete(users::delete_user))
         .route("/api/usergroups", get(users::list_groups).post(users::create_group))
         .route("/api/usergroups/{id}", axum::routing::put(users::update_group).delete(users::delete_group))
+        .route("/api/database", get(database::get_database_config).put(database::update_database_config))
+        .route("/api/database/test", post(database::test_database_connection))
 }

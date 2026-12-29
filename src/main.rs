@@ -5,6 +5,7 @@ mod auth;
 mod checks;
 mod config;
 mod db;
+mod db_postgres;
 mod handling;
 mod login_throttle;
 mod rate_limiter;
@@ -49,6 +50,8 @@ pub struct AppState {
     pub agents: Arc<agents::Hub>,
     pub throttle: Arc<login_throttle::LoginThrottle>,
     pub rate_limiter: Arc<rate_limiter::RateLimiter>,
+    /// Absolute path to the YAML config file (needed to persist database settings).
+    pub config_path: Arc<PathBuf>,
 }
 
 #[tokio::main]
@@ -92,6 +95,7 @@ async fn main() -> Result<()> {
         agents: agent_hub,
         throttle: Arc::new(login_throttle::LoginThrottle::new()),
         rate_limiter: Arc::new(rate_limiter::RateLimiter::new()),
+        config_path: Arc::new(cli.config.clone()),
     };
     scheduler::spawn(state.clone());
     agents::start(state.clone());

@@ -61,6 +61,11 @@ pub struct ServerConfig {
 #[serde(default)]
 pub struct DatabaseConfig {
     pub path: PathBuf,
+    /// Database engine: "sqlite" (default) or "postgres".
+    pub engine: String,
+    /// PostgreSQL connection URL, e.g. postgres://user:pass@host/dbname.
+    /// Only used when engine = "postgres".
+    pub postgres_url: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -100,7 +105,11 @@ impl Default for ServerConfig {
 
 impl Default for DatabaseConfig {
     fn default() -> Self {
-        Self { path: PathBuf::from("/var/lib/monrustic-server/monrustic.db") }
+        Self {
+            path: PathBuf::from("/var/lib/monrustic-server/monrustic.db"),
+            engine: "sqlite".to_string(),
+            postgres_url: String::new(),
+        }
     }
 }
 
