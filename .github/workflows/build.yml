@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: ["14.4", "15.0"]
+        release: ["14.4", "15.2"]
         arch: [x86_64, aarch64]
     env:
       # Outside of the workspace, which is copied into the VM.
@@ -218,10 +218,9 @@ jobs:
         include:
           - { release: "14.4", package: "14.4", arch: x86_64 }
           - { release: "14.5", package: "14.4", arch: x86_64 }
-          - { release: "15.0", package: "15.0", arch: x86_64 }
-          - { release: "15.1", package: "15.0", arch: x86_64 }
+          - { release: "15.2", package: "15.2", arch: x86_64 }
           - { release: "14.5", package: "14.4", arch: aarch64 }
-          - { release: "15.1", package: "15.0", arch: aarch64 }
+          - { release: "15.2", package: "15.2", arch: aarch64 }
     steps:
       - uses: actions/download-artifact@v4
         with:
