@@ -106,14 +106,19 @@ jobs:
           workspaces: ". -> ../target"
       - name: Build
         run: |
-          sudo apt-get install -y -q lld
+          sudo apt-get install -y -q lld zstd
           target=${{ matrix.arch }}-unknown-freebsd
           # FreeBSD names the architectures amd64 and arm64 (aarch64 in packages).
           dist=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo arm64)
           sysroot=$RUNNER_TEMP/sysroot
           mkdir -p "$sysroot"
-          curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.txz" \
-            | tar -xJf - -C "$sysroot" ./lib ./usr/lib ./usr/include
+          # FreeBSD 15+ uses Zstandard (.tzst); older releases use XZ (.txz).
+          # Download to a file so tar can auto-detect the compression format.
+          base=$RUNNER_TEMP/base
+          if ! curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.tzst" -o "$base"; then
+            curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.txz" -o "$base"
+          fi
+          tar -xf "$base" -C "$sysroot" ./lib ./usr/lib ./usr/include
           # One wrapper script serves as both the C compiler (for bundled SQLite via rusqlite)
           # and the linker; clang compiles .c files and links .o files with the same flags.
           cc_wrapper=$RUNNER_TEMP/cc
