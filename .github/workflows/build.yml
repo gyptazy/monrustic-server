@@ -110,14 +110,30 @@ jobs:
           target=${{ matrix.arch }}-unknown-freebsd
           # FreeBSD names the architectures amd64 and arm64 (aarch64 in packages).
           dist=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo arm64)
+          # The sub-architecture used in the double-arch URL path (amd64/amd64, arm64/aarch64).
+          dist_sub=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo aarch64)
           sysroot=$RUNNER_TEMP/sysroot
           mkdir -p "$sysroot"
-          # FreeBSD 15+ uses Zstandard (.tzst); older releases use XZ (.txz).
-          # Download to a file so tar can auto-detect the compression format.
+          # FreeBSD release archives may use XZ (.txz) or Zstandard (.tzst) compression,
+          # and either a single-arch (releases/amd64/) or double-arch (releases/amd64/amd64/)
+          # URL path depending on the release. Try all combinations; stop on first success.
           base=$RUNNER_TEMP/base
-          if ! curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.tzst" -o "$base"; then
-            curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.txz" -o "$base"
-          fi
+          base_url="https://download.freebsd.org/releases"
+          rel="${{ matrix.release }}-RELEASE"
+          downloaded=false
+          for url in \
+            "$base_url/$dist/$rel/base.txz" \
+            "$base_url/$dist/$dist_sub/$rel/base.txz" \
+            "$base_url/$dist/$rel/base.tzst" \
+            "$base_url/$dist/$dist_sub/$rel/base.tzst"; do
+            echo "Trying $url"
+            if curl -sfL --retry 3 "$url" -o "$base"; then
+              echo "Downloaded from $url"
+              downloaded=true
+              break
+            fi
+          done
+          $downloaded || { echo "Could not download FreeBSD ${{ matrix.release }} sysroot from any known URL"; exit 1; }
           tar -xf "$base" -C "$sysroot" ./lib ./usr/lib ./usr/include
           # One wrapper script serves as both the C compiler (for bundled SQLite via rusqlite)
           # and the linker; clang compiles .c files and links .o files with the same flags.
