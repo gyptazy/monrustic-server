@@ -102,8 +102,8 @@ pub async fn update_database_config(
     }
 
     // Write database section to the YAML config file.
-    write_database_config(&state, &engine, &input.postgres_url.trim().to_string())
-        .map_err(|e| ApiError::Internal(e))?;
+    write_database_config(&state, &engine, input.postgres_url.trim())
+        .map_err(ApiError::Internal)?;
 
     // Trigger a non-blocking service restart so the server picks up the new engine.
     // We intentionally do not wait for the process — the client will simply lose the
