@@ -29,6 +29,7 @@ Monrustic Server is a lightweight (less than 10 MB), self-hosted monitoring serv
   - [Database](#database)
 - [Ports & Firewalling](#ports--firewalling)
 - [REST API](#rest-api)
+- [Automation / Ansible](#automation--ansible)
 - [Documentation](#documentation)
 - [License](#license)
 - [Community & Support](#community--support)
@@ -241,6 +242,78 @@ password, the profile or API keys.
 | `/api/auth/realms`, `/api/auth/oidc/{id}/start`, `/api/auth/oidc/{id}/callback` | login page and OpenID Connect sign-in |
 | `/api/about`, `/api/update-check` | version, project information, check for a newer GitHub release |
 | `/api/health` | unauthenticated health check |
+
+## Automation / Ansible
+Monrustic ships Ansible modules for common automation tasks in the
+[monrustic-misc](https://github.com/gyptazy/monrustic-misc/tree/main/ansible) repository.
+Copy the modules into your Ansible library path or the `library/` directory of your playbook.
+
+All modules authenticate with an API token (`mrk_...`) created under **My account → API keys**
+and accept `server_url`, `api_token` and `validate_certs` as shared parameters.
+
+| Module | Purpose |
+|---|---|
+| `monrustic_credentials` | Generate or register agent Curve25519 key pairs |
+| `monrustic_agents` | Create, update or remove hosts and their services |
+| `monrustic_downtimes` | Acknowledge checks and manage scheduled downtimes |
+
+### Generate agent credentials and template the agent configuration
+
+```yaml
+- name: Ensure web01 is registered
+  monrustic_agents:
+    server_url: http://monitoring.example.com:8080
+    api_token: "mrk_exampletoken"
+    name: web01
+    address: 192.0.2.10
+    monitoring: active
+    os_type: debian
+
+- name: Generate agent key pair for web01
+  monrustic_credentials:
+    server_url: http://monitoring.example.com:8080
+    api_token: "mrk_exampletoken"
+    host_name: web01
+    state: present
+  register: agent_creds
+
+- name: Write private key to agent host
+  ansible.builtin.copy:
+    content: "{{ agent_creds.private_key }}"
+    dest: /etc/monrustic-agent/agent.key
+    mode: "0600"
+  delegate_to: web01
+
+- name: Template agent configuration
+  ansible.builtin.template:
+    src: agent.yaml.j2
+    dest: /etc/monrustic-agent/agent.yaml
+  vars:
+    server_public_key: "{{ agent_creds.server_public_key }}"
+    agent_ports: "{{ agent_creds.agent_ports }}"
+  delegate_to: web01
+```
+
+### Add a new host with an ICMP service
+
+```yaml
+- name: Ensure router01 is monitored
+  monrustic_agents:
+    server_url: http://monitoring.example.com:8080
+    api_token: "mrk_exampletoken"
+    name: router01
+    address: 192.0.2.1
+    description: Core router
+    monitoring: passive
+    os_type: freebsd
+    groups:
+      - network
+    services:
+      - name: Ping
+        check_type: icmpv4
+      - name: Ping IPv6
+        check_type: icmpv6
+```
 
 ## Documentation
 More information and details can be found in the official Monrustic docs at: [monrustic.net/docs](https://monrustic.net/docs).
