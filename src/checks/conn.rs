@@ -123,7 +123,10 @@ pub async fn tls_handshake(
     sni: &str,
     timeout: Duration,
 ) -> Result<(tokio_rustls::client::TlsStream<Box<dyn Io>>, TlsInfo), String> {
-    let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    let mut roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    for cert in rustls_native_certs::load_native_certs().certs {
+        let _ = roots.add(cert);
+    }
     let inner = WebPkiServerVerifier::builder_with_provider(Arc::new(roots), crypto_provider())
         .build()
         .map_err(|e| format!("building verifier: {e}"))?;
