@@ -17,6 +17,13 @@ server:
 database:
   # SQLite database holding users, hosts, services and check history.
   path: /var/lib/monrustic-server/monrustic.db
+  # Database engine: "sqlite" (default) or "postgres".
+  # Switching engines requires a service restart; use the Settings page in the
+  # web interface to change the engine — it will restart the service automatically.
+  engine: sqlite
+  # PostgreSQL connection URL (only used when engine = "postgres").
+  # Example: postgres://monrustic:secret@localhost:5432/monrustic
+  # postgres_url: ""
 
 scheduler:
   # Maximum number of checks executed in parallel.

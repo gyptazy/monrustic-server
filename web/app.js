@@ -1626,18 +1626,119 @@ function mountAlerting() {
   });
 }
 
+/* ======================================================================
+ * Database (Settings)
+ * ==================================================================== */
+
+function databaseForm(db) {
+  const isPg = db.engine === 'postgres';
+  return `
+    <div class="card-body">
+      <div id="database-error"></div>
+      <dl class="kv">
+        <dt>Current engine</dt>
+        <dd>${isPg
+          ? '<span class="tag hs-UP">PostgreSQL</span>'
+          : '<span class="tag">SQLite</span>'}</dd>
+      </dl>
+      <form id="database-form" novalidate class="section-gap">
+        ${field('Engine', selectInput('db_engine', [['sqlite', 'SQLite (default)'], ['postgres', 'PostgreSQL']], db.engine))}
+        <div id="pg-fields" class="${isPg ? '' : 'hidden'}">
+          ${field('PostgreSQL connection URL',
+            textInput('postgres_url', isPg ? db.postgres_url : '', 'placeholder="postgres://user:password@host:5432/dbname" autocomplete="off"'),
+            'Full connection string including credentials. Example: postgres://monrustic:secret@localhost/monrustic')}
+        </div>
+        <div class="info-box section-gap" id="db-restart-warning">
+          Saving will write the database configuration to the YAML config file and restart the
+          service. The web interface will be unavailable for a few seconds.
+        </div>
+        <div id="database-test-result" class="section-gap"></div>
+        <div class="card-foot" style="padding:0;margin-top:1rem">
+          <div class="grow"></div>
+          ${btn('database-test', 'Test connection', 'play', 'btn-sm btn-ghost')}
+          ${btn('database-save', 'Save &amp; Restart', 'check', 'btn-sm btn-primary')}
+        </div>
+      </form>
+    </div>`;
+}
+
+function mountDatabase() {
+  const form = $('#database-form');
+  if (!form) return;
+
+  // Show / hide PostgreSQL URL field when the engine selector changes.
+  form.addEventListener('change', (e) => {
+    if (e.target.name === 'db_engine') {
+      $('#pg-fields').classList.toggle('hidden', e.target.value !== 'postgres');
+    }
+  });
+
+  // Test connection button.
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act="database-test"]');
+    if (!btn) return;
+    const url = form.postgres_url?.value?.trim();
+    if (!url) {
+      $('#database-test-result').innerHTML = '<div class="form-error">Enter a PostgreSQL connection URL first.</div>';
+      return;
+    }
+    btn.disabled = true;
+    $('#database-test-result').innerHTML = '<span class="muted">Testing…</span>';
+    try {
+      const r = await api('POST', '/api/database/test', { postgres_url: url });
+      $('#database-test-result').innerHTML = `<div class="update-state ${r.ok ? 'current' : 'unknown'}">${r.ok ? ICON.check : ICON.alert}<div><b>${r.ok ? 'Connection successful' : 'Connection failed'}</b><div class="muted">${esc(r.message)}</div></div></div>`;
+    } catch (ex) {
+      $('#database-test-result').innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+    }
+  }, { capture: false });
+
+  // Save & Restart button.
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-act="database-save"]');
+    if (!btn) return;
+    const engine = form.db_engine.value;
+    const url = form.postgres_url?.value?.trim() || '';
+    if (engine === 'postgres' && !url) {
+      $('#database-error').innerHTML = '<div class="form-error">Enter a PostgreSQL connection URL.</div>';
+      return;
+    }
+    confirmDialog(
+      'Restart required',
+      `Switching to <b>${esc(engine === 'postgres' ? 'PostgreSQL' : 'SQLite')}</b> will restart the service.
+        The web interface will be unavailable for a few seconds. Existing monitoring data in the
+        current database is <b>not</b> migrated automatically.`,
+      async () => {
+        btn.disabled = true;
+        const err = $('#database-error');
+        err.innerHTML = '';
+        try {
+          const r = await api('PUT', '/api/database', { engine, postgres_url: url });
+          toast(r.message, 'ok');
+        } catch (ex) {
+          err.innerHTML = `<div class="form-error">${esc(ex.message)}</div>`;
+          btn.disabled = false;
+        }
+      },
+      'Save & Restart',
+    );
+  }, { capture: false });
+}
+
 async function viewSettings(_p, _q, refresh) {
   if (refresh) return;
   setCrumbs([['Settings']]);
-  const [data, realmList, alerting, alertLog, agentServer] = await Promise.all([
+  const [data, realmList, alerting, alertLog, agentServer, dbConfig] = await Promise.all([
     api('GET', '/api/settings'), api('GET', '/api/realms'), api('GET', '/api/alerting'), api('GET', '/api/alerting/log'),
-    api('GET', '/api/agent-server'),
+    api('GET', '/api/agent-server'), api('GET', '/api/database'),
   ]);
   state.settingsData = data;
   state.agentServer = agentServer;
   state.realms = realmList;
   state.alerting = alerting;
   state.webhooks = alerting.settings.webhooks.map((w) => ({ ...w }));
+  state.dbConfig = dbConfig;
   $('#view').innerHTML = `
     ${pageHead('Settings', 'Server settings, applied immediately without a restart')}
     <div class="grid grid-dash">
@@ -1653,6 +1754,10 @@ async function viewSettings(_p, _q, refresh) {
             after a change, run <span class="mono">monrustic-server --reset-settings</span> and restart the service to return to the config file values.</div>
         </div>
       </div>
+    </div>
+    <div class="card section-gap" id="database-card">
+      <div class="card-head"><h2>Database</h2></div>
+      ${databaseForm(dbConfig)}
     </div>
     <div class="card section-gap">
       <div class="card-head"><h2>Authentication realms</h2>
@@ -1672,6 +1777,7 @@ async function viewSettings(_p, _q, refresh) {
       </div>
     </div>`;
   mountAlerting();
+  mountDatabase();
   const form = $('#settings-form');
   form.addEventListener('change', (e) => {
     if (e.target.name === 'listen_mode') $('#custom-listen').classList.toggle('hidden', e.target.value !== 'custom');

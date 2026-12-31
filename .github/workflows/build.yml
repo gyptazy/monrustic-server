@@ -87,7 +87,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        release: ["14.4", "15.0"]
+        release: ["14.4", "15.2"]
         arch: [x86_64, aarch64]
     env:
       # Outside of the workspace, which is copied into the VM.
@@ -110,10 +110,20 @@ jobs:
           target=${{ matrix.arch }}-unknown-freebsd
           # FreeBSD names the architectures amd64 and arm64 (aarch64 in packages).
           dist=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo arm64)
+          # The sub-architecture used in the double-arch URL path (amd64/amd64, arm64/aarch64).
+          dist_sub=$([ "${{ matrix.arch }}" = x86_64 ] && echo amd64 || echo aarch64)
           sysroot=$RUNNER_TEMP/sysroot
           mkdir -p "$sysroot"
-          curl -sfL "https://download.freebsd.org/releases/$dist/${{ matrix.release }}-RELEASE/base.txz" \
-            | tar -xJf - -C "$sysroot" ./lib ./usr/lib ./usr/include
+          # FreeBSD releases use XZ-compressed base.txz archives. The download path is either
+          # single-arch (releases/amd64/X.Y-RELEASE/) or double-arch (releases/amd64/amd64/X.Y-RELEASE/)
+          # depending on the release; try both.
+          base=$RUNNER_TEMP/base.txz
+          rel="${{ matrix.release }}-RELEASE"
+          base_url="https://download.freebsd.org/releases"
+          if ! curl -sfL --retry 3 "$base_url/$dist/$rel/base.txz" -o "$base"; then
+            curl -sfL --retry 3 "$base_url/$dist/$dist_sub/$rel/base.txz" -o "$base"
+          fi
+          tar -xJf "$base" -C "$sysroot" ./lib ./usr/lib ./usr/include
           # One wrapper script serves as both the C compiler (for bundled SQLite via rusqlite)
           # and the linker; clang compiles .c files and links .o files with the same flags.
           cc_wrapper=$RUNNER_TEMP/cc
@@ -197,10 +207,9 @@ jobs:
         include:
           - { release: "14.4", package: "14.4", arch: x86_64 }
           - { release: "14.5", package: "14.4", arch: x86_64 }
-          - { release: "15.0", package: "15.0", arch: x86_64 }
-          - { release: "15.1", package: "15.0", arch: x86_64 }
+          - { release: "15.2", package: "15.2", arch: x86_64 }
           - { release: "14.5", package: "14.4", arch: aarch64 }
-          - { release: "15.1", package: "15.0", arch: aarch64 }
+          - { release: "15.2", package: "15.2", arch: aarch64 }
     steps:
       - uses: actions/download-artifact@v4
         with:
