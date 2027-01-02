@@ -66,7 +66,7 @@ fn parse_ping_output(output: &str) -> Option<(f64, f64, f64, f64)> {
                 let parts: Vec<f64> = vals
                     .trim()
                     .split('/')
-                    .filter_map(|s| s.trim().split_whitespace().next()?.parse().ok())
+                    .filter_map(|s| s.split_whitespace().next()?.parse().ok())
                     .collect();
                 if parts.len() >= 3 {
                     min = parts[0];
